@@ -1,0 +1,186 @@
+from __future__ import annotations
+
+from io import StringIO
+import json
+import unittest
+
+from resolve_vote import ResolveConnector, ResolveUnavailableError
+from resolve_vote.cli import main
+
+from tests.fakes import FakeClip, graph
+
+
+class CliTests(unittest.TestCase):
+    def invoke(self, args: list[str], connector: ResolveConnector) -> tuple[int, str, str]:
+        stdout = StringIO()
+        stderr = StringIO()
+        exit_code = main(
+            args,
+            connector_factory=lambda: connector,
+            stdout=stdout,
+            stderr=stderr,
+        )
+        return exit_code, stdout.getvalue(), stderr.getvalue()
+
+    def test_human_status(self) -> None:
+        clip = FakeClip(name="Image.jpg", media_id="image-1", rating="4")
+        resolve, _, _ = graph(clips=[clip])
+
+        code, stdout, stderr = self.invoke(["status"], ResolveConnector(resolve))
+
+        self.assertEqual(code, 0)
+        self.assertIn("Resolve: DaVinci Resolve Studio 21.0.4.5", stdout)
+        self.assertIn("Page: media", stdout)
+        self.assertIn("Selected clip: Image.jpg", stdout)
+        self.assertIn("Media ID: image-1", stdout)
+        self.assertIn("Rating: 4", stdout)
+        self.assertEqual(stderr, "")
+
+    def test_json_status(self) -> None:
+        clip = FakeClip(name="Image.jpg", media_id="image-1", rating="")
+        resolve, _, _ = graph(clips=[clip])
+
+        code, stdout, stderr = self.invoke(
+            ["status", "--json"], ResolveConnector(resolve)
+        )
+        payload = json.loads(stdout)
+
+        self.assertEqual(code, 0)
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["resolve"]["page"], "media")
+        self.assertEqual(payload["clip"]["media_id"], "image-1")
+        self.assertIsNone(payload["clip"]["rating"])
+        self.assertEqual(payload["warnings"], [])
+        self.assertEqual(stderr, "")
+
+    def test_json_flag_is_accepted_before_command(self) -> None:
+        resolve, _, _ = graph()
+        code, stdout, _ = self.invoke(
+            ["--json", "get-rating"], ResolveConnector(resolve)
+        )
+        self.assertEqual(code, 0)
+        self.assertTrue(json.loads(stdout)["ok"])
+
+    def test_get_rating_human_and_json(self) -> None:
+        clip = FakeClip(name="Video.mp4", media_id="video-1", rating="2")
+        resolve, _, _ = graph(clips=[clip])
+        connector = ResolveConnector(resolve)
+
+        human_code, human_out, _ = self.invoke(["get-rating"], connector)
+        json_code, json_out, _ = self.invoke(["get-rating", "--json"], connector)
+
+        self.assertEqual(human_code, 0)
+        self.assertIn("Rating: 2", human_out)
+        self.assertEqual(json_code, 0)
+        self.assertEqual(json.loads(json_out)["clip"]["rating"], 2)
+
+    def test_set_rating_json_forwards_expected_id(self) -> None:
+        clip = FakeClip(media_id="safe-id", rating="1")
+        resolve, _, _ = graph(clips=[clip])
+
+        code, stdout, stderr = self.invoke(
+            ["set-rating", "5", "--expect-id", "safe-id", "--json"],
+            ResolveConnector(resolve),
+        )
+        payload = json.loads(stdout)
+
+        self.assertEqual(code, 0)
+        self.assertEqual(payload["previous_rating"], 1)
+        self.assertEqual(payload["rating"], 5)
+        self.assertEqual(payload["clip"]["rating"], 5)
+        self.assertEqual(clip.set_calls, [("Rating", "5")])
+        self.assertEqual(stderr, "")
+
+    def test_clear_rating_human(self) -> None:
+        clip = FakeClip(name="Photo.jpg", rating="3")
+        resolve, _, _ = graph(clips=[clip])
+
+        code, stdout, stderr = self.invoke(
+            ["clear-rating"], ResolveConnector(resolve)
+        )
+
+        self.assertEqual(code, 0)
+        self.assertIn("Cleared rating", stdout)
+        self.assertIn("3 -> unrated", stdout)
+        self.assertEqual(clip.set_calls, [("Rating", "")])
+        self.assertEqual(stderr, "")
+
+    def test_human_page_warning_goes_to_stderr(self) -> None:
+        resolve, _, _ = graph(page="edit")
+        code, _, stderr = self.invoke(["status"], ResolveConnector(resolve))
+        self.assertEqual(code, 0)
+        self.assertIn("warning:", stderr)
+        self.assertIn("'edit' page", stderr)
+
+    def test_json_page_warning_is_in_payload_and_stderr(self) -> None:
+        resolve, _, _ = graph(page="edit")
+        code, stdout, stderr = self.invoke(
+            ["status", "--json"], ResolveConnector(resolve)
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(len(json.loads(stdout)["warnings"]), 1)
+        self.assertIn("warning:", stderr)
+        self.assertIn("'edit' page", stderr)
+
+    def test_invalid_rating_returns_json_usage_error(self) -> None:
+        resolve, _, _ = graph()
+        code, stdout, stderr = self.invoke(
+            ["set-rating", "0", "--json"], ResolveConnector(resolve)
+        )
+        payload = json.loads(stdout)
+        self.assertEqual(code, 2)
+        self.assertFalse(payload["ok"])
+        self.assertEqual(payload["error"]["code"], "invalid_arguments")
+        self.assertEqual(stderr, "")
+
+    def test_selection_error_uses_exit_four(self) -> None:
+        resolve, _, _ = graph(clips=[])
+        code, stdout, stderr = self.invoke(
+            ["get-rating"], ResolveConnector(resolve)
+        )
+        self.assertEqual(code, 4)
+        self.assertEqual(stdout, "")
+        self.assertIn("error [no_selection]", stderr)
+
+    def test_connection_error_uses_exit_three(self) -> None:
+        stdout = StringIO()
+        stderr = StringIO()
+
+        def unavailable() -> ResolveConnector:
+            raise ResolveUnavailableError()
+
+        code = main(
+            ["status", "--json"],
+            connector_factory=unavailable,
+            stdout=stdout,
+            stderr=stderr,
+        )
+        payload = json.loads(stdout.getvalue())
+        self.assertEqual(code, 3)
+        self.assertEqual(payload["error"]["code"], "resolve_unavailable")
+        self.assertEqual(stderr.getvalue(), "")
+
+    def test_write_error_uses_exit_five(self) -> None:
+        clip = FakeClip(set_result=False)
+        resolve, _, _ = graph(clips=[clip])
+        code, stdout, stderr = self.invoke(
+            ["set-rating", "4"], ResolveConnector(resolve)
+        )
+        self.assertEqual(code, 5)
+        self.assertEqual(stdout, "")
+        self.assertIn("error [rating_write_rejected]", stderr)
+
+    def test_expected_id_mismatch_does_not_write(self) -> None:
+        clip = FakeClip(media_id="actual")
+        resolve, _, _ = graph(clips=[clip])
+        code, _, stderr = self.invoke(
+            ["set-rating", "4", "--expect-id", "expected"],
+            ResolveConnector(resolve),
+        )
+        self.assertEqual(code, 4)
+        self.assertIn("error [selection_changed]", stderr)
+        self.assertEqual(clip.set_calls, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

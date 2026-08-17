@@ -129,6 +129,7 @@ class FakePackageEnvironment:
                 self.clients: dict[str, object] = {}
                 self.public_messages: list[str] = []
                 self.private_messages: list[tuple[str, str]] = []
+                self.nickname_updates: list[str] = []
                 self.notification_calls: list[tuple[str, bytes]] = []
                 self.subscribe_calls: list[str] = []
                 self.unsubscribe_calls: list[str] = []
@@ -150,6 +151,9 @@ class FakePackageEnvironment:
 
             async def send_public_message(self, content: str) -> None:
                 self.public_messages.append(content)
+
+            async def set_nickname(self, nickname: str) -> None:
+                self.nickname_updates.append(nickname)
 
             async def send_private_message(self, peer_id: str, content: str) -> str:
                 if peer_id == "missing-peer":
@@ -309,7 +313,7 @@ class AdapterContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(raw.kwargs["nickname"], "ResolveVote")
         self.assertEqual(raw.kwargs["scan_interval"], 1.25)
         self.assertFalse(raw.kwargs["background_mode"])
-        self.assertIsNone(raw.kwargs["peer_log"])
+        self.assertTrue(callable(raw.kwargs["peer_log"]))
         self.assertTrue(callable(raw.kwargs["receipt_log"]))
         self.assertEqual(
             set(raw.kwargs),
@@ -343,6 +347,56 @@ class AdapterContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(raw.stop_calls, 1)
         self.assertEqual(environment.leases[0].release_calls, 1)
         self.assertFalse((self.root / "radio.pid").exists())
+
+    async def test_duplicate_peer_announce_is_suppressed_during_cooldown(self) -> None:
+        environment = FakePackageEnvironment(self.root)
+        system_messages: list[str] = []
+        adapter = BitchatTransport(
+            self.root,
+            advertising_timeout=0,
+            system_log=system_messages.append,
+            _bindings=environment.bindings,
+        )
+        await adapter.start(lambda _message: None)
+        raw = environment.raw_transports[0]
+        peer = SimpleNamespace(peer_id="7d650325508b490d")
+
+        raw.kwargs["peer_log"](peer)
+        raw.kwargs["peer_log"](peer)
+        await asyncio.sleep(0.01)
+
+        self.assertEqual(raw.nickname_updates, ["ResolveVote"])
+        self.assertTrue(
+            any("Sent reciprocal signed announce" in item for item in system_messages)
+        )
+        await adapter.stop()
+
+    async def test_peer_announce_is_reciprocated_again_after_app_relaunch(self) -> None:
+        environment = FakePackageEnvironment(self.root)
+        adapter = BitchatTransport(
+            self.root,
+            advertising_timeout=0,
+            _bindings=environment.bindings,
+        )
+        await adapter.start(lambda _message: None)
+        raw = environment.raw_transports[0]
+        peer = SimpleNamespace(peer_id="7d650325508b490d")
+
+        with patch(
+            "resolve_vote.bitchat_transport."
+            "_RECIPROCAL_ANNOUNCE_COOLDOWN_SECONDS",
+            0.0,
+        ):
+            raw.kwargs["peer_log"](peer)
+            await asyncio.sleep(0.01)
+            # A relaunched iOS app keeps this peer ID but announces again with
+            # an empty in-memory peer registry. It must receive the host's
+            # signed announcement again without restarting the Mac host.
+            raw.kwargs["peer_log"](peer)
+            await asyncio.sleep(0.01)
+
+        self.assertEqual(raw.nickname_updates, ["ResolveVote", "ResolveVote"])
+        await adapter.stop()
 
     async def test_inbound_file_handlers_are_disabled_before_transport_starts(self) -> None:
         environment = FakePackageEnvironment(self.root)

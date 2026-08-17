@@ -1,7 +1,11 @@
 __pycache__/
 *.py[cod]
+.DS_Store
 .venv/
 .venv-bitchat/
 *.egg-info/
 build/
 dist/
+.swiftpm/
+xcuserdata/
+*.xcuserstate

@@ -1,0 +1,303 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 60;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		100000000000000000000001 /* ResolveVoteVoterApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000001 /* ResolveVoteVoterApp.swift */; };
+		100000000000000000000002 /* ResolveVoteMeshAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000002 /* ResolveVoteMeshAdapter.swift */; };
+		100000000000000000000003 /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000003 /* OnboardingView.swift */; };
+		100000000000000000000004 /* VotingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000004 /* VotingView.swift */; };
+		100000000000000000000005 /* HostPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000005 /* HostPickerView.swift */; };
+		100000000000000000000006 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000006 /* SettingsView.swift */; };
+		100000000000000000000007 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000008 /* Assets.xcassets */; };
+		100000000000000000000008 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000009 /* PrivacyInfo.xcprivacy */; };
+		100000000000000000000009 /* ResolveVoteMesh in Frameworks */ = {isa = PBXBuildFile; productRef = 800000000000000000000001 /* ResolveVoteMesh */; };
+		10000000000000000000000A /* ResolveVoteVoterCore in Frameworks */ = {isa = PBXBuildFile; productRef = 800000000000000000000002 /* ResolveVoteVoterCore */; };
+		10000000000000000000000B /* ThirdPartyNotices.txt in Resources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000000B /* ThirdPartyNotices.txt */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		200000000000000000000001 /* ResolveVoteVoterApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResolveVoteVoterApp.swift; sourceTree = "<group>"; };
+		200000000000000000000002 /* ResolveVoteMeshAdapter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResolveVoteMeshAdapter.swift; sourceTree = "<group>"; };
+		200000000000000000000003 /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
+		200000000000000000000004 /* VotingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VotingView.swift; sourceTree = "<group>"; };
+		200000000000000000000005 /* HostPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostPickerView.swift; sourceTree = "<group>"; };
+		200000000000000000000006 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		200000000000000000000007 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		200000000000000000000008 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		200000000000000000000009 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		20000000000000000000000A /* ResolveVote Voter.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "ResolveVote Voter.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		20000000000000000000000B /* ThirdPartyNotices.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = ThirdPartyNotices.txt; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		300000000000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				100000000000000000000009 /* ResolveVoteMesh in Frameworks */,
+				10000000000000000000000A /* ResolveVoteVoterCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		400000000000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				400000000000000000000002 /* ResolveVoteVoter */,
+				400000000000000000000003 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		400000000000000000000002 /* ResolveVoteVoter */ = {
+			isa = PBXGroup;
+			children = (
+				200000000000000000000001 /* ResolveVoteVoterApp.swift */,
+				200000000000000000000002 /* ResolveVoteMeshAdapter.swift */,
+				200000000000000000000003 /* OnboardingView.swift */,
+				200000000000000000000004 /* VotingView.swift */,
+				200000000000000000000005 /* HostPickerView.swift */,
+				200000000000000000000006 /* SettingsView.swift */,
+				200000000000000000000007 /* Info.plist */,
+				200000000000000000000008 /* Assets.xcassets */,
+				200000000000000000000009 /* PrivacyInfo.xcprivacy */,
+				20000000000000000000000B /* ThirdPartyNotices.txt */,
+			);
+			path = ResolveVoteVoter;
+			sourceTree = "<group>";
+		};
+		400000000000000000000003 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				20000000000000000000000A /* ResolveVote Voter.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		500000000000000000000001 /* ResolveVoteVoter */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 600000000000000000000002 /* Build configuration list for PBXNativeTarget "ResolveVoteVoter" */;
+			buildPhases = (
+				300000000000000000000002 /* Sources */,
+				300000000000000000000001 /* Frameworks */,
+				300000000000000000000003 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ResolveVoteVoter;
+			packageProductDependencies = (
+				800000000000000000000001 /* ResolveVoteMesh */,
+				800000000000000000000002 /* ResolveVoteVoterCore */,
+			);
+			productName = "ResolveVote Voter";
+			productReference = 20000000000000000000000A /* ResolveVote Voter.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		700000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2650;
+				LastUpgradeCheck = 2650;
+				TargetAttributes = {
+					500000000000000000000001 = {
+						CreatedOnToolsVersion = 26.5;
+					};
+				};
+			};
+			buildConfigurationList = 600000000000000000000001 /* Build configuration list for PBXProject "ResolveVoteVoter" */;
+			compatibilityVersion = "Xcode 15.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 400000000000000000000001;
+			packageReferences = (
+				900000000000000000000001 /* XCLocalSwiftPackageReference "ResolveVoteMesh" */,
+				900000000000000000000002 /* XCLocalSwiftPackageReference "ResolveVoteVoterCore" */,
+			);
+			productRefGroup = 400000000000000000000003 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				500000000000000000000001 /* ResolveVoteVoter */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		300000000000000000000003 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				100000000000000000000007 /* Assets.xcassets in Resources */,
+				100000000000000000000008 /* PrivacyInfo.xcprivacy in Resources */,
+				10000000000000000000000B /* ThirdPartyNotices.txt in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		300000000000000000000002 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				100000000000000000000001 /* ResolveVoteVoterApp.swift in Sources */,
+				100000000000000000000002 /* ResolveVoteMeshAdapter.swift in Sources */,
+				100000000000000000000003 /* OnboardingView.swift in Sources */,
+				100000000000000000000004 /* VotingView.swift in Sources */,
+				100000000000000000000005 /* HostPickerView.swift in Sources */,
+				100000000000000000000006 /* SettingsView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		A00000000000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		A00000000000000000000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+			};
+			name = Release;
+		};
+		A00000000000000000000003 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 56RY5BLN67;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = ResolveVoteVoter/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.resolvevote.voter;
+				PRODUCT_NAME = "ResolveVote Voter";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		A00000000000000000000004 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 56RY5BLN67;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = ResolveVoteVoter/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.resolvevote.voter;
+				PRODUCT_NAME = "ResolveVote Voter";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		600000000000000000000001 /* Build configuration list for PBXProject "ResolveVoteVoter" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A00000000000000000000001 /* Debug */,
+				A00000000000000000000002 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		600000000000000000000002 /* Build configuration list for PBXNativeTarget "ResolveVoteVoter" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A00000000000000000000003 /* Debug */,
+				A00000000000000000000004 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		900000000000000000000001 /* XCLocalSwiftPackageReference "ResolveVoteMesh" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ResolveVoteMesh;
+		};
+		900000000000000000000002 /* XCLocalSwiftPackageReference "ResolveVoteVoterCore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ResolveVoteVoterCore;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		800000000000000000000001 /* ResolveVoteMesh */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 900000000000000000000001 /* XCLocalSwiftPackageReference "ResolveVoteMesh" */;
+			productName = ResolveVoteMesh;
+		};
+		800000000000000000000002 /* ResolveVoteVoterCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 900000000000000000000002 /* XCLocalSwiftPackageReference "ResolveVoteVoterCore" */;
+			productName = ResolveVoteVoterCore;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 700000000000000000000001 /* Project object */;
+}

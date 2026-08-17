@@ -29,6 +29,12 @@ MINIMUM_BITCHAT_PYTHON = (3, 11)
 MAXIMUM_BITCHAT_PYTHON_EXCLUSIVE = (3, 14)
 _SUBSCRIBE_ANNOUNCE_DELAY_SECONDS = 0.4
 _WATCHDOG_INTERVAL_SECONDS = 0.5
+# A peer can relaunch while this Mac host keeps running.  The relaunched app
+# retains its cryptographic peer ID but loses its in-memory peer registry, so it
+# needs another copy of our signed ANNOUNCE.  Rate-limit reciprocal announces
+# only long enough to break an announce feedback loop; do not suppress a peer
+# for the lifetime of the host process.
+_RECIPROCAL_ANNOUNCE_COOLDOWN_SECONDS = 2.0
 
 
 class BitchatTransportError(RuntimeError):
@@ -218,6 +224,8 @@ class BitchatTransport:
         self._failure_future: asyncio.Future[BitchatTransportError] | None = None
         self._fatal_error: BitchatTransportError | None = None
         self._pending_subscriptions: dict[str, asyncio.TimerHandle] = {}
+        self._reciprocal_announce_times: dict[str, float] = {}
+        self._reciprocal_announce_tasks: set[asyncio.Task[None]] = set()
         self._started = False
         self._stopping = False
 
@@ -246,6 +254,7 @@ class BitchatTransport:
         self._failure_future = self._loop.create_future()
         self._fatal_error = None
         self._stopping = False
+        self._reciprocal_announce_times.clear()
 
         runtime = bindings.RuntimePaths(self.identity_root)
         try:
@@ -286,7 +295,7 @@ class BitchatTransport:
                 nickname=self.nickname,
                 system_log=self._record_system_log,
                 message_log=self._on_public_message,
-                peer_log=None,
+                peer_log=self._on_peer_discovered,
                 private_message_log=self._on_private_message,
                 receipt_log=self._on_delivery_receipt,
                 scan_interval=self.scan_interval,
@@ -327,6 +336,14 @@ class BitchatTransport:
         for handle in self._pending_subscriptions.values():
             handle.cancel()
         self._pending_subscriptions.clear()
+
+        reciprocal_tasks = tuple(self._reciprocal_announce_tasks)
+        for task in reciprocal_tasks:
+            task.cancel()
+        if reciprocal_tasks:
+            await asyncio.gather(*reciprocal_tasks, return_exceptions=True)
+        self._reciprocal_announce_tasks.clear()
+        self._reciprocal_announce_times.clear()
 
         current = asyncio.current_task()
         for task in (self._watchdog_task, self._dispatch_task):
@@ -655,6 +672,67 @@ class BitchatTransport:
             message_id=message_id or "",
             is_private=False,
         )
+
+    def _on_peer_discovered(self, peer: Any) -> None:
+        """Reciprocate verified peer announces, with a short loop guard.
+
+        ``bitchat4agents`` sends a sync request after learning a peer but does
+        not always send its own announce back over that newly established
+        direction. Current Swift Bitchat correctly refuses sync traffic until
+        it has the requester's signed announce, leaving the two clients in a
+        discovery deadlock. A fresh normal announce is self-authenticating and
+        lets the Swift peer establish the host identity without relaxing its
+        ingress checks.  The guard is deliberately time-based rather than
+        once-per-peer: an iOS app relaunch has the same peer ID but a fresh
+        in-memory registry and therefore needs the announcement again.
+        """
+
+        peer_id = str(getattr(peer, "peer_id", "")).strip()
+        loop = self._loop
+        if not peer_id or loop is None or self._stopping:
+            return
+
+        def schedule() -> None:
+            if self._stopping or self._transport is None:
+                return
+            now = loop.time()
+            previous = self._reciprocal_announce_times.get(peer_id)
+            if (
+                previous is not None
+                and now - previous < _RECIPROCAL_ANNOUNCE_COOLDOWN_SECONDS
+            ):
+                return
+            self._reciprocal_announce_times[peer_id] = now
+            task = asyncio.create_task(
+                self._send_reciprocal_announce(peer_id),
+                name=f"resolve-vote-announce-{peer_id[:8]}",
+            )
+            self._reciprocal_announce_tasks.add(task)
+            task.add_done_callback(self._reciprocal_announce_tasks.discard)
+
+        loop.call_soon_threadsafe(schedule)
+
+    async def _send_reciprocal_announce(self, peer_id: str) -> None:
+        transport = self._transport
+        nickname = self.nickname
+        if transport is None or nickname is None or self._stopping:
+            return
+        try:
+            # This package API emits a fresh signed ANNOUNCE packet. It changes
+            # no user-visible state because the nickname is already current.
+            await transport.set_nickname(nickname)
+            self._record_system_log(
+                f"Sent reciprocal signed announce after discovering {peer_id}."
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            # A later periodic or subscription announce may still succeed; a
+            # single-peer discovery assist is not a fatal loss of the BLE mesh.
+            self._record_system_log(
+                "Could not send reciprocal signed announce to the mesh: "
+                f"{type(exc).__name__}: {exc}"
+            )
 
     def _on_private_message(
         self,

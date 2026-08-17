@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+import json
 import unittest
 from unittest.mock import patch
 
@@ -181,6 +182,16 @@ def message(
         nickname=nickname,
         timestamp=timestamp,
     )
+
+
+def structured_payload(content: str) -> dict[str, object]:
+    prefix = "rv-event 1 "
+    if not content.startswith(prefix):
+        raise AssertionError(f"not a structured ResolveVote event: {content!r}")
+    payload = json.loads(content[len(prefix) :])
+    if not isinstance(payload, dict):
+        raise AssertionError("structured ResolveVote event must be an object")
+    return payload
 
 
 class MeanTests(unittest.TestCase):
@@ -515,6 +526,254 @@ class VotingCoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             transport.private_messages,
             [("primary", "Recorded 4★"), ("legacy", "Recorded 2★")],
+        )
+
+    async def test_structured_client_registers_and_receives_waiting_state(self) -> None:
+        coordinator, _, transport, _, events = self.make_coordinator(
+            selection=SelectionObservation.waiting("no_selection")
+        )
+
+        await coordinator.handle_message(
+            message(
+                "rv-client 1",
+                peer="ios-peer",
+                message_id="hello",
+                nickname="Alice",
+            )
+        )
+
+        self.assertEqual(len(transport.private_messages), 1)
+        peer_id, content = transport.private_messages[0]
+        self.assertEqual(peer_id, "ios-peer")
+        self.assertEqual(
+            structured_payload(content),
+            {"type": "poll", "state": "waiting"},
+        )
+        self.assertEqual(
+            dict(events.named("client_registered")[0].fields),
+            {
+                "peer_id": "ios-peer",
+                "nickname": "Alice",
+                "client_protocol": 1,
+            },
+        )
+
+    async def test_structured_client_receives_open_poll_and_restored_vote(self) -> None:
+        coordinator, resolve, transport, clock, _ = self.make_coordinator(
+            selection=SelectionObservation.selected("media-a")
+        )
+        resolve.target_name = "IMG_2042.jpg"
+        resolve.target_comments = "---\nResolveVote votes\nAlice: 4\nBob: 2"
+        await self.open_round(coordinator, clock)
+
+        await coordinator.handle_message(
+            message(
+                "rv-client 1",
+                peer="ios-peer",
+                message_id="hello",
+                nickname="Alice",
+            )
+        )
+
+        self.assertEqual(
+            structured_payload(transport.private_messages[-1][1]),
+            {
+                "type": "poll",
+                "state": "open",
+                "code": "K7M4",
+                "clip": "IMG_2042.jpg",
+                "previous_vote": 4,
+            },
+        )
+
+    async def test_structured_vote_is_round_bound_and_acknowledged(self) -> None:
+        coordinator, resolve, transport, clock, _ = self.make_coordinator(
+            selection=SelectionObservation.selected("media-a"),
+            grace=0,
+        )
+        code = await self.open_round(coordinator, clock)
+        await coordinator.handle_message(
+            message(
+                "rv-client 1",
+                peer="ios-peer",
+                message_id="hello",
+                nickname="Alice",
+            )
+        )
+        await coordinator.handle_message(
+            message(
+                f"rv {code} 5",
+                peer="ios-peer",
+                message_id="vote-1",
+                nickname="Alice",
+            )
+        )
+
+        self.assertEqual(
+            structured_payload(transport.private_messages[-1][1]),
+            {
+                "type": "vote_ack",
+                "code": code,
+                "rating": 5,
+                "result": "recorded",
+            },
+        )
+
+        resolve.selection = SelectionObservation.selected("media-b")
+        await coordinator.poll_once(clock.set(2.0))
+        await coordinator.poll_once(clock.set(3.0))
+
+        poll = structured_payload(transport.private_messages[-1][1])
+        self.assertEqual(poll["type"], "poll")
+        self.assertEqual(poll["state"], "open")
+        self.assertEqual(poll["code"], "P9Q2")
+        self.assertEqual(poll["clip"], "media-b.mov")
+
+    async def test_structured_client_gets_waiting_state_when_selection_clears(self) -> None:
+        coordinator, resolve, transport, clock, _ = self.make_coordinator(
+            selection=SelectionObservation.selected("media-a"),
+            grace=0,
+        )
+        await self.open_round(coordinator, clock)
+        await coordinator.handle_message(
+            message(
+                "rv-client 1",
+                peer="ios-peer",
+                message_id="hello",
+                nickname="Alice",
+            )
+        )
+        transport.private_messages.clear()
+
+        resolve.selection = SelectionObservation.waiting("no_selection")
+        await coordinator.poll_once(clock.set(2.0))
+        await coordinator.poll_once(clock.set(3.0))
+        await coordinator.poll_once(clock.set(4.0))
+
+        self.assertEqual(len(transport.private_messages), 1)
+        self.assertEqual(
+            structured_payload(transport.private_messages[0][1]),
+            {"type": "poll", "state": "waiting"},
+        )
+
+    async def test_structured_wrong_round_gets_error_then_current_state(self) -> None:
+        coordinator, _, transport, clock, _ = self.make_coordinator(
+            selection=SelectionObservation.selected("media-a")
+        )
+        await self.open_round(coordinator, clock)
+        await coordinator.handle_message(
+            message(
+                "rv-client 1",
+                peer="ios-peer",
+                message_id="hello",
+                nickname="Alice",
+            )
+        )
+        transport.private_messages.clear()
+
+        await coordinator.handle_message(
+            message(
+                "rv Z9Z9 3",
+                peer="ios-peer",
+                message_id="stale-vote",
+                nickname="Alice",
+            )
+        )
+
+        self.assertEqual(len(transport.private_messages), 2)
+        self.assertEqual(
+            structured_payload(transport.private_messages[0][1]),
+            {"type": "error", "code": "wrong_round"},
+        )
+        current = structured_payload(transport.private_messages[1][1])
+        self.assertEqual(current["type"], "poll")
+        self.assertEqual(current["state"], "open")
+        self.assertEqual(current["code"], "K7M4")
+
+    async def test_structured_invalid_vote_gets_error_then_current_state(self) -> None:
+        coordinator, _, transport, clock, _ = self.make_coordinator(
+            selection=SelectionObservation.selected("media-a")
+        )
+        await self.open_round(coordinator, clock)
+        await coordinator.handle_message(
+            message(
+                "rv-client 1",
+                peer="ios-peer",
+                message_id="hello",
+                nickname="Alice",
+            )
+        )
+        transport.private_messages.clear()
+
+        await coordinator.handle_message(
+            message(
+                "rv K7M4 9",
+                peer="ios-peer",
+                message_id="bad-vote",
+                nickname="Alice",
+            )
+        )
+
+        self.assertEqual(
+            structured_payload(transport.private_messages[0][1]),
+            {"type": "error", "code": "invalid_vote"},
+        )
+        self.assertEqual(
+            structured_payload(transport.private_messages[1][1])["state"],
+            "open",
+        )
+
+    async def test_structured_vote_without_poll_reports_waiting_state(self) -> None:
+        coordinator, _, transport, _, _ = self.make_coordinator(
+            selection=SelectionObservation.waiting("no_selection")
+        )
+        await coordinator.handle_message(
+            message(
+                "rv-client 1",
+                peer="ios-peer",
+                message_id="hello",
+                nickname="Alice",
+            )
+        )
+        transport.private_messages.clear()
+
+        await coordinator.handle_message(
+            message(
+                "5",
+                peer="ios-peer",
+                message_id="early-vote",
+                nickname="Alice",
+            )
+        )
+
+        self.assertEqual(
+            [structured_payload(content) for _, content in transport.private_messages],
+            [
+                {"type": "error", "code": "no_active_poll"},
+                {"type": "poll", "state": "waiting"},
+            ],
+        )
+
+    async def test_malformed_client_protocol_never_registers(self) -> None:
+        coordinator, _, transport, _, events = self.make_coordinator()
+
+        await coordinator.handle_message(
+            message(
+                "rv-client 2",
+                peer="future-client",
+                message_id="hello",
+                nickname="Future",
+            )
+        )
+
+        self.assertEqual(
+            transport.private_messages,
+            [("future-client", "Unsupported ResolveVote app protocol.")],
+        )
+        self.assertEqual(events.named("client_registered"), [])
+        self.assertEqual(
+            events.named("vote_rejected")[-1].fields["reason"],
+            "unsupported_client_protocol",
         )
 
     async def test_vote_event_includes_voter_nickname_and_change_kind(self) -> None:
@@ -1148,7 +1407,7 @@ class VotingCoordinatorTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(
             transport.broadcasts,
-            ["ResolveVote bot online. DM this account to vote."],
+            ["ResolveVote bot online. DM this account to vote. [rv-host:1]"],
         )
         self.assertEqual(len(events.named("discovery_announced")), 1)
 

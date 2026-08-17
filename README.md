@@ -5,12 +5,13 @@ changes the star rating of the single selected Media Pool clip. It includes a
 dependency-free connector/CLI and an experimental, local Bitchat BLE-mesh
 voting host.
 
-The voting spike lets people use unmodified Bitchat iOS and Android apps. The
-host announces itself publicly, participants opt in by DM and then send a 1–5
-vote, and ResolveVote writes the rounded group result back to the clip when
-the round closes. Participants do not need an account, OS-level Bluetooth
-pairing, internet access, registration, or an event-specific app. They do need
-the current Bitchat app installed and foregrounded with Bluetooth permission.
+The voting spike lets people use either unmodified Bitchat iOS/Android apps or
+the dedicated SwiftUI **ResolveVote Voter** iPhone app under `ios/`. The host
+announces itself publicly, participants vote privately over BLE, and
+ResolveVote writes the rounded group result back to the clip when the round
+closes. Participants do not need an account, OS-level Bluetooth pairing,
+internet access, or registration. Every BLE client must remain foregrounded
+with Bluetooth permission.
 
 > **Experimental:** ResolveVote uses the unofficial
 > [`bitchat4agents==0.1.0`](https://pypi.org/project/bitchat4agents/) package.
@@ -34,6 +35,10 @@ The Bitchat host additionally requires Python 3.11 through 3.13, working macOS
 Bluetooth central and peripheral support, and Bluetooth permission for the
 Terminal or Python process that runs it. The pinned native dependency stack
 does not currently publish Python 3.14 macOS wheels.
+
+Building ResolveVote Voter requires Xcode 15 or newer. Its deployment target is
+iOS 16, but BLE interoperability must be exercised on a physical iPhone—the
+Simulator build verifies compilation and UI only.
 
 Do not select Resolve's **Network** scripting mode. The voting host exposes
 only its voting protocol over BLE; it does not expose the Resolve scripting
@@ -184,6 +189,70 @@ read-back-verified metadata operation.
 ResolveVote never saves the Resolve project. Resolve Live Save or the operator
 remains responsible for persistence.
 
+## ResolveVote Voter iOS app
+
+[`ios/ResolveVoteVoter.xcodeproj`](ios/ResolveVoteVoter.xcodeproj) contains the
+standalone SwiftUI voter app. It has no chat screen: after a required display
+name is entered, it finds an authenticated ResolveVote host, opens the private
+voting session, shows the current clip, and presents five large rating buttons.
+The app shows restored/current votes and recorded, updated, retry, Bluetooth,
+and host-loss states. If more than one tagged host is nearby it opens a host
+picker; Settings also provides an all-peers picker for hosts with arbitrary
+names.
+
+The app identifies a host by its signed Bitchat peer ID, not its editable
+nickname. A lost host remains selected and the app reconnects only when that
+identity reappears. A tap sends the existing round-bound command
+`rv CODE RATING`; retrying reuses its message ID, preventing a delayed vote from
+silently moving to the next clip. The private structured protocol is:
+
+```text
+client -> host: rv-client 1
+host -> client: rv-event 1 {"type":"poll",...}
+host -> client: rv-event 1 {"type":"vote_ack",...}
+host -> client: rv-event 1 {"type":"error",...}
+```
+
+The Mac's human-readable, signed public discovery message ends in
+`[rv-host:1]`. Tagged announcements take precedence over the backward-compatible
+`ResolveVote`/`ResolveVote-*` nickname heuristic. Clip names, votes, and results
+remain private. Stock Bitchat users continue to use human-readable DMs and a
+single number exactly as before.
+
+The local [`ResolveVoteMesh`](ios/ResolveVoteMesh) package is derived from
+Bitchat commit `9b84b361225facd8e623f25d76f889d3dc54a879`; its archive digest and
+source boundary are recorded in `UPSTREAM.md`. The app embeds the BLE mesh,
+packet routing/relay, fragmentation, delivery receipts, Noise private messages,
+and persistent cryptographic identity, while exposing none of Bitchat's chat,
+internet gateway, geohash/location, media, voice, board, camera, microphone, or
+photo UI. The device keys live in Keychain and the display name in local
+preferences. No Bluetooth background mode is declared, and the app stops its
+mesh when it enters the background.
+
+Build and run the reducer and packet-contract tests with:
+
+```sh
+cd ios/ResolveVoteVoterCore && swift test
+cd ../ResolveVoteMesh && swift test
+```
+
+For an unsigned compile gate from the repository root:
+
+```sh
+xcodebuild -project ios/ResolveVoteVoter.xcodeproj \
+  -scheme ResolveVoteVoter \
+  -sdk iphonesimulator \
+  -destination 'generic/platform=iOS Simulator' \
+  CODE_SIGNING_ALLOWED=NO build
+```
+
+Signing, privacy, encryption/export-compliance, external TestFlight public-link
+steps, and the staged 1/3/10/50-device gates are documented in
+[`ios/TESTFLIGHT.md`](ios/TESTFLIGHT.md). The code cannot select a paid team or
+publish a privacy-policy URL on the account holder's behalf; choose the team
+and confirm the bundle ID in Xcode before archiving. Third-party revisions and
+licenses are in [`ios/THIRD_PARTY_NOTICES.md`](ios/THIRD_PARTY_NOTICES.md).
+
 ## Selection and viewer semantics
 
 “Current clip” means exactly one selected Media Pool item. Resolve's supported
@@ -331,6 +400,12 @@ messages receive guidance but do not become votes. Duplicate transport messages
 do not add votes. Each cryptographic Bitchat peer ID gets one current vote; this
 is soft duplicate control for a device identity, not proof of one human or
 physical presence in the room.
+
+ResolveVote Voter performs those DM steps automatically. It recognizes the
+tagged signed announcement, sends `rv-client 1`, consumes only authenticated
+private `rv-event 1` responses from the chosen peer ID, and always sends the
+explicit internal round code behind a star button. Unmodified Bitchat clients
+remain first-class participants in the same round.
 
 ### Persistent vote history
 
@@ -481,6 +556,11 @@ Bitchat adapter contract suite from the repository root:
 ```sh
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 ```
+
+The Swift package commands in the iOS section exercise the voter state reducer,
+protocol fixtures, host selection, restored votes, acknowledgement handling,
+and same-ID retries. An unsigned Xcode simulator build verifies the complete
+app target. BLE itself requires the physical gates below.
 
 The adapter contract tests use fakes and do not require Bluetooth hardware or
 the optional Bitchat dependency. Live checks modify actual clip ratings and

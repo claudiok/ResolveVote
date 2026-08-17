@@ -11,6 +11,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
+import json
 import math
 import re
 import secrets
@@ -193,6 +194,14 @@ class _PendingAcknowledgement:
 
 
 @dataclass(frozen=True, slots=True)
+class _Participant:
+    """A peer that privately opted in to voting notifications."""
+
+    nickname: str | None = None
+    client_protocol: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class VoteStatistics:
     """Descriptive statistics for the ordinal 1–5 ballots in one round."""
 
@@ -222,6 +231,10 @@ _COMMAND_RE = re.compile(r"rv ([A-Z2-9]{4}) ([1-5])\Z")
 _COMMAND_LIKE_RE = re.compile(r"\s*rv(?:\s|\Z)", re.IGNORECASE)
 _RATING_RE = re.compile(r"\s*([1-5])\s*\Z")
 _NUMBER_LIKE_RE = re.compile(r"\s*\d+\s*\Z")
+_CLIENT_HELLO_RE = re.compile(r"rv-client ([1])\Z")
+_CLIENT_HELLO_LIKE_RE = re.compile(r"\s*rv-client(?:\s|\Z)", re.IGNORECASE)
+_STRUCTURED_EVENT_PREFIX = "rv-event 1 "
+_HOST_DISCOVERY_TAG = "[rv-host:1]"
 _CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 _NONFATAL_TARGET_CODES = frozenset(
     {
@@ -516,7 +529,7 @@ class VotingCoordinator:
         # A private message is the participant's opt-in. Keep only transient
         # peer identities so later rounds can be announced privately without
         # messaging every unrelated Bitchat user nearby.
-        self._known_participants: dict[str, None] = {}
+        self._known_participants: dict[str, _Participant] = {}
         self._started = False
         self._transport_stopped = False
         self._shutdown_requested = False
@@ -745,7 +758,8 @@ class VotingCoordinator:
             if candidate.is_selected and not self._shutdown_requested:
                 await self._open_round(candidate, now)
             else:
-                self._emit_waiting_once(candidate, now)
+                if self._emit_waiting_once(candidate, now):
+                    await self._notify_structured_waiting()
             return
 
         if current.selection_id == candidate.selection_id and candidate.is_selected:
@@ -767,18 +781,23 @@ class VotingCoordinator:
                 if candidate.is_selected and not self._shutdown_requested:
                     await self._open_round(candidate, now)
 
-    def _emit_waiting_once(self, candidate: SelectionObservation, now: float) -> None:
+    def _emit_waiting_once(
+        self,
+        candidate: SelectionObservation,
+        now: float,
+    ) -> bool:
         # selection_stable is emitted only once for this identity, so derive whether
         # this is the same settle edge by recording a separate synthetic marker.
         marker = ("waiting-emitted", candidate.waiting_reason or "unknown")
         if self._waiting_marker == marker:
-            return
+            return False
         self._waiting_marker = marker
         self._emit(
             "waiting",
             timestamp=now,
             reason=candidate.waiting_reason or "unknown",
         )
+        return True
 
     async def _open_round(self, observation: SelectionObservation, now: float) -> None:
         assert observation.media_id is not None
@@ -905,6 +924,8 @@ class VotingCoordinator:
             return
 
         self._remember_message(key, None)
+        client_hello_match = _CLIENT_HELLO_RE.fullmatch(message.content)
+        client_hello_like = _CLIENT_HELLO_LIKE_RE.match(message.content) is not None
         command_match = _COMMAND_RE.fullmatch(message.content)
         rating_match = _RATING_RE.fullmatch(message.content)
         command_like = _COMMAND_LIKE_RE.match(message.content) is not None
@@ -925,21 +946,65 @@ class VotingCoordinator:
                 message_timestamp=message.timestamp,
                 authenticated=message.signed,
             )
-            if command_match or rating_match or command_like or number_like:
+            if (
+                client_hello_match
+                or client_hello_like
+                or command_match
+                or rating_match
+                or command_like
+                or number_like
+            ):
                 self._reject(message, "public_message")
             else:
                 self._ignore(message, "unrelated_public")
                 self._seen_messages.pop(key, None)
             return
         if not message.signed:
-            if command_match or rating_match or command_like or number_like:
+            if (
+                client_hello_match
+                or client_hello_like
+                or command_match
+                or rating_match
+                or command_like
+                or number_like
+            ):
                 self._reject(message, "unsigned_message")
             else:
                 self._ignore(message, "unrelated_private")
                 self._seen_messages.pop(key, None)
             return
 
-        self._remember_participant(message.peer_id)
+        if client_hello_match:
+            protocol_version = int(client_hello_match.group(1))
+            self._remember_participant(
+                message.peer_id,
+                nickname=message.nickname,
+                client_protocol=protocol_version,
+            )
+            self._emit(
+                "client_registered",
+                peer_id=message.peer_id,
+                nickname=message.nickname,
+                client_protocol=protocol_version,
+            )
+            await self._send_current_poll_state(
+                message.peer_id,
+                kind="client_registered",
+            )
+            return
+
+        if client_hello_like:
+            self._reject(message, "unsupported_client_protocol")
+            await self._send_participant_notice(
+                message.peer_id,
+                "Unsupported ResolveVote app protocol.",
+                kind="client_protocol_error",
+                round_code=self._active.code if self._active else None,
+                reason="unsupported_client_protocol",
+            )
+            return
+
+        self._remember_participant(message.peer_id, nickname=message.nickname)
         current = self._active
         if rating_match:
             if current is None:
@@ -1007,9 +1072,20 @@ class VotingCoordinator:
         current.votes_changed = True
         revision = current.revisions.get(message.peer_id, 0) + 1
         current.revisions[message.peer_id] = revision
-        acknowledgement = (
-            f"Updated to {rating}★" if updated else f"Recorded {rating}★"
-        )
+        participant = self._known_participants.get(message.peer_id)
+        if participant is not None and participant.client_protocol == 1:
+            acknowledgement = self._structured_event(
+                {
+                    "type": "vote_ack",
+                    "code": code,
+                    "rating": rating,
+                    "result": "updated" if updated else "recorded",
+                }
+            )
+        else:
+            acknowledgement = (
+                f"Updated to {rating}★" if updated else f"Recorded {rating}★"
+            )
         self._seen_messages[key] = acknowledgement
         self._seen_ack_rounds[key] = current
         self._emit(
@@ -1035,11 +1111,30 @@ class VotingCoordinator:
         )
 
     async def _notify_known_participants_of_round(self, current: _Round) -> None:
-        await self._notify_known_participants(
-            self._round_guidance(current, opening=True),
-            kind="round_opened",
-            round_code=current.code,
-        )
+        for peer_id, participant in tuple(self._known_participants.items()):
+            content = (
+                self._structured_poll_event(current, participant)
+                if participant.client_protocol == 1
+                else self._round_guidance(current, opening=True)
+            )
+            await self._send_participant_notice(
+                peer_id,
+                content,
+                kind="round_opened",
+                round_code=current.code,
+            )
+
+    async def _notify_structured_waiting(self) -> None:
+        content = self._structured_event({"type": "poll", "state": "waiting"})
+        for peer_id, participant in tuple(self._known_participants.items()):
+            if participant.client_protocol != 1:
+                continue
+            await self._send_participant_notice(
+                peer_id,
+                content,
+                kind="waiting",
+                round_code=None,
+            )
 
     async def _notify_known_participants(
         self,
@@ -1057,6 +1152,28 @@ class VotingCoordinator:
             )
 
     async def _send_vote_guidance(self, peer_id: str, *, reason: str) -> None:
+        participant = self._known_participants.get(peer_id)
+        if participant is not None and participant.client_protocol == 1:
+            if reason != "help_requested":
+                error_code = {
+                    "expired_code": "wrong_round",
+                    "malformed_command": "invalid_vote",
+                }.get(reason, reason)
+                await self._send_participant_notice(
+                    peer_id,
+                    self._structured_event(
+                        {
+                            "type": "error",
+                            "code": error_code,
+                        }
+                    ),
+                    kind="vote_error",
+                    round_code=self._active.code if self._active else None,
+                    reason=reason,
+                )
+            await self._send_current_poll_state(peer_id, kind="vote_guidance")
+            return
+
         current = self._active
         if current is None:
             content = (
@@ -1077,6 +1194,63 @@ class VotingCoordinator:
             round_code=round_code,
             reason=reason,
         )
+
+    async def _send_current_poll_state(self, peer_id: str, *, kind: str) -> None:
+        participant = self._known_participants.get(peer_id) or _Participant(
+            client_protocol=1
+        )
+        current = self._active
+        content = (
+            self._structured_poll_event(current, participant)
+            if current is not None
+            else self._structured_event({"type": "poll", "state": "waiting"})
+        )
+        await self._send_participant_notice(
+            peer_id,
+            content,
+            kind=kind,
+            round_code=current.code if current is not None else None,
+        )
+
+    @staticmethod
+    def _structured_event(payload: Mapping[str, object]) -> str:
+        return _STRUCTURED_EVENT_PREFIX + json.dumps(
+            dict(payload),
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        )
+
+    def _structured_poll_event(
+        self,
+        current: _Round,
+        participant: _Participant,
+    ) -> str:
+        previous_vote = self._vote_for_nickname(current, participant.nickname)
+        return self._structured_event(
+            {
+                "type": "poll",
+                "state": "open",
+                "code": current.code,
+                "clip": current.display_name,
+                "previous_vote": previous_vote,
+            }
+        )
+
+    @staticmethod
+    def _vote_for_nickname(
+        current: _Round,
+        nickname: str | None,
+    ) -> int | None:
+        if not nickname:
+            return None
+        normalized = normalize_voter_name(nickname).casefold()
+        matches = [
+            current.votes[key]
+            for key, voter_name in current.voter_names.items()
+            if normalize_voter_name(voter_name).casefold() == normalized
+        ]
+        return matches[-1] if matches else None
 
     @staticmethod
     def _round_guidance(current: _Round, *, opening: bool = False) -> str:
@@ -1148,11 +1322,24 @@ class VotingCoordinator:
             outbound_message_id=str(outbound_id) if outbound_id else None,
         )
 
-    def _remember_participant(self, peer_id: str) -> None:
+    def _remember_participant(
+        self,
+        peer_id: str,
+        *,
+        nickname: str | None = None,
+        client_protocol: int | None = None,
+    ) -> None:
         if not peer_id:
             return
-        self._known_participants.pop(peer_id, None)
-        self._known_participants[peer_id] = None
+        existing = self._known_participants.pop(peer_id, None)
+        self._known_participants[peer_id] = _Participant(
+            nickname=nickname or (existing.nickname if existing else None),
+            client_protocol=(
+                client_protocol
+                if client_protocol is not None
+                else (existing.client_protocol if existing else None)
+            ),
+        )
         while len(self._known_participants) > _MAX_KNOWN_PARTICIPANTS:
             oldest = next(iter(self._known_participants))
             self._known_participants.pop(oldest, None)
@@ -1413,14 +1600,17 @@ class VotingCoordinator:
             return
         sequence = self._discovery_announcements_sent + 1
         total = len(self._discovery_announcement_offsets)
-        marker = (
-            f" [{self._discovery_session} {sequence}/{total}]"
-            if total > 1
-            else ""
-        )
-        await self._broadcast(
-            f"ResolveVote bot online{marker}. DM this account to vote."
-        )
+        if total > 1:
+            announcement = (
+                f"ResolveVote bot #{self._discovery_session}{sequence}/{total}. "
+                f"DM this account to vote. {_HOST_DISCOVERY_TAG}"
+            )
+        else:
+            announcement = (
+                "ResolveVote bot online. DM this account to vote. "
+                f"{_HOST_DISCOVERY_TAG}"
+            )
+        await self._broadcast(announcement)
         self._discovery_announcements_sent += 1
         self._emit(
             "discovery_announced",

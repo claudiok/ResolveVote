@@ -622,3 +622,9 @@ rate, acknowledgement latency, vote revisions, apparent losses, and rejection
 of late or wrong-round votes. Fifty-device capacity is unproven; the result of
 this measurement determines whether the Bitchat transport is viable or should
 be replaced behind the voting transport interface.
+
+## License
+
+ResolveVote and ResolveVoter are released into the public domain under
+[The Unlicense](LICENSE). Third-party components remain subject to the licenses
+listed in [the iOS third-party notices](ios/THIRD_PARTY_NOTICES.md).

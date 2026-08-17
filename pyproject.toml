@@ -7,6 +7,7 @@ name = "resolve-vote"
 version = "0.1.0"
 description = "A small DaVinci Resolve Studio connector for clip star ratings"
 readme = "README.md"
+license = { file = "LICENSE" }
 requires-python = ">=3.10"
 dependencies = []
 

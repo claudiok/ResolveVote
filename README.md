@@ -217,7 +217,7 @@ The complete host options are:
 | `--stable-selection SECONDS` | `1.0` | How long a new selection state must remain unchanged |
 | `--closing-grace SECONDS` | `2.0` | In-flight voting window after a stable selection change |
 | `--performance-target SECONDS` | `15.0` | Round-duration target reported in metrics |
-| `--minimum-votes COUNT` | `3` | Distinct peer identities required for a rating write |
+| `--minimum-votes COUNT` | `1` | Ballots required for a rating write |
 | `--discovery-announcements COUNT` | `1` | Public startup announcements; `0` disables them |
 | `--count-repeat-votes` | off | Testing mode: count each new vote message as a separate ballot |
 | `--nickname NAME` | `ResolveVote` | Public Bitchat nickname of the host |
@@ -307,13 +307,13 @@ then finalizes the captured old clip before it
 opens a round for the new clip, so polls never overlap. Revisiting a clip opens
 a new round with a new code.
 
-With at least three distinct voters, ResolveVote computes the arithmetic mean
-and rounds exact halves upward: for example, `3.5` becomes `4`. It writes once
-when the round closes. With fewer votes, it leaves the existing rating
-unchanged. Private opening and guidance messages identify the clip by its
-shortened name. Closing and result details stay in the operator CLI and
-diagnostics. Operator round and vote lines include the shortened clip name
-alongside the internal poll code.
+Once the configurable minimum is met (one ballot by default), ResolveVote
+computes the arithmetic mean and rounds exact halves upward: for example,
+`3.5` becomes `4`. It writes once when the round closes. With fewer votes, it
+leaves the existing rating unchanged. Private opening and guidance messages
+identify the clip by its shortened name. Closing and result details stay in
+the operator CLI and diagnostics. Operator round and vote lines include the
+shortened clip name alongside the internal poll code.
 
 The finalized operator line and JSONL event expose the inputs behind that
 integer: counts for each submitted 1–5 rating, the pre-rounding arithmetic

@@ -58,7 +58,7 @@ class BitchatHostConfig:
     stable_selection: float = 1.0
     closing_grace: float = 2.0
     performance_target: float = 15.0
-    minimum_votes: int = 3
+    minimum_votes: int = 1
     discovery_announcements: int = 1
     count_repeat_votes: bool = False
     nickname: str | None = None

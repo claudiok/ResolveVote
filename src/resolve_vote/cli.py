@@ -110,9 +110,9 @@ def build_parser() -> argparse.ArgumentParser:
     host_command.add_argument(
         "--minimum-votes",
         type=_positive_int,
-        default=3,
+        default=1,
         metavar="COUNT",
-        help="minimum distinct voters required to write (default: 3)",
+        help="minimum ballots required to write (default: 1)",
     )
     host_command.add_argument(
         "--discovery-announcements",

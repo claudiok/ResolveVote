@@ -351,7 +351,7 @@ class VotingCoordinator:
         sleeper: Callable[[float], Awaitable[None]] = asyncio.sleep,
         selection_stable_seconds: float = 1.0,
         closing_grace_seconds: float = 2.0,
-        minimum_votes: int = 3,
+        minimum_votes: int = 1,
         performance_target_seconds: float = 15.0,
         discovery_announcements: int = 1,
         count_repeat_votes: bool = False,

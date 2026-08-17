@@ -5,8 +5,9 @@ from __future__ import annotations
 import argparse
 from dataclasses import asdict
 import json
+import math
 import sys
-from typing import Any, Callable, Sequence, TextIO
+from typing import Any, Callable, Protocol, Sequence, TextIO
 
 from .connector import ResolveConnector
 from .errors import ConnectorError
@@ -19,6 +20,16 @@ EXIT_INTERNAL = 5
 
 class CliUsageError(Exception):
     """Raised instead of allowing argparse to terminate the process."""
+
+
+class HostRunner(Protocol):
+    def __call__(
+        self,
+        args: argparse.Namespace,
+        connector_factory: Callable[[], ResolveConnector],
+        stdout: TextIO,
+        stderr: TextIO,
+    ) -> int: ...
 
 
 class ConnectorArgumentParser(argparse.ArgumentParser):
@@ -63,6 +74,74 @@ def build_parser() -> argparse.ArgumentParser:
         help="abort unless this media ID is still selected",
     )
     _add_json_option(clear_command)
+
+    host_command = commands.add_parser(
+        "host-bitchat",
+        help="run the experimental local Bitchat BLE voting host",
+    )
+    host_command.add_argument(
+        "--poll-interval",
+        type=_positive_float,
+        default=0.5,
+        metavar="SECONDS",
+        help="seconds between Resolve selection polls (default: 0.5)",
+    )
+    host_command.add_argument(
+        "--stable-selection",
+        type=_nonnegative_float,
+        default=1.0,
+        metavar="SECONDS",
+        help="time a selection must remain unchanged (default: 1.0)",
+    )
+    host_command.add_argument(
+        "--closing-grace",
+        type=_nonnegative_float,
+        default=2.0,
+        metavar="SECONDS",
+        help="in-flight voting grace after a stable change (default: 2.0)",
+    )
+    host_command.add_argument(
+        "--performance-target",
+        type=_positive_float,
+        default=15.0,
+        metavar="SECONDS",
+        help="round-duration target reported in metrics (default: 15.0)",
+    )
+    host_command.add_argument(
+        "--minimum-votes",
+        type=_positive_int,
+        default=3,
+        metavar="COUNT",
+        help="minimum distinct voters required to write (default: 3)",
+    )
+    host_command.add_argument(
+        "--discovery-announcements",
+        type=_nonnegative_int,
+        default=1,
+        metavar="COUNT",
+        help="public startup announcements; 0 disables them (default: 1)",
+    )
+    host_command.add_argument(
+        "--count-repeat-votes",
+        action="store_true",
+        help="testing: count each new vote message from one peer separately",
+    )
+    host_command.add_argument(
+        "--nickname",
+        type=_nonempty_text,
+        help="Bitchat host nickname (default: ResolveVote)",
+    )
+    host_command.add_argument(
+        "--log-directory",
+        metavar="PATH",
+        help="private JSONL log directory (default: ~/Library/Logs/ResolveVote)",
+    )
+    host_command.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="count and aggregate votes without changing Resolve metadata",
+    )
+    _add_json_option(host_command)
     return parser
 
 
@@ -76,10 +155,60 @@ def _add_json_option(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _positive_float(value: str) -> float:
+    try:
+        parsed = float(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a number") from exc
+    if not math.isfinite(parsed) or parsed <= 0:
+        raise argparse.ArgumentTypeError("must be greater than zero")
+    return parsed
+
+
+def _nonnegative_float(value: str) -> float:
+    try:
+        parsed = float(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a number") from exc
+    if not math.isfinite(parsed) or parsed < 0:
+        raise argparse.ArgumentTypeError("must be zero or greater")
+    return parsed
+
+
+def _positive_int(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be an integer") from exc
+    if parsed < 1:
+        raise argparse.ArgumentTypeError("must be at least one")
+    return parsed
+
+
+def _nonnegative_int(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be an integer") from exc
+    if parsed < 0:
+        raise argparse.ArgumentTypeError("must be zero or greater")
+    return parsed
+
+
+def _nonempty_text(value: str) -> str:
+    normalized = value.strip()
+    if not normalized:
+        raise argparse.ArgumentTypeError("must not be empty")
+    if len(normalized.encode("utf-8")) > 255:
+        raise argparse.ArgumentTypeError("must be at most 255 UTF-8 bytes")
+    return normalized
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
     connector_factory: Callable[[], ResolveConnector] = ResolveConnector.connect,
+    host_runner: HostRunner | None = None,
     stdout: TextIO | None = None,
     stderr: TextIO | None = None,
 ) -> int:
@@ -101,6 +230,13 @@ def main(
         return EXIT_USAGE
 
     try:
+        if args.command == "host-bitchat":
+            if host_runner is None:
+                from .host import run_bitchat_host_command
+
+                host_runner = run_bitchat_host_command
+            return host_runner(args, connector_factory, out, err)
+
         connector = connector_factory()
         if args.command == "status":
             status = connector.get_status()

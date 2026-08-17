@@ -3,6 +3,7 @@
 from .connector import ResolveConnector
 from .errors import (
     ConnectorError,
+    ForeignTargetError,
     InvalidRatingError,
     MultipleSelectionError,
     NoProjectError,
@@ -14,19 +15,25 @@ from .errors import (
     ResolveUnavailableError,
     SelectionChangedError,
     StaleSelectionWarning,
+    TargetConflictError,
+    TargetProjectChangedError,
+    TargetRatingConflictError,
+    TargetUnavailableError,
     UnsupportedPlatformError,
     UnsupportedProductError,
     UnsupportedVersionError,
 )
-from .models import RatingChange, ResolveInfo, ResolveStatus, SelectedClip
+from .models import RatingChange, RatingTarget, ResolveInfo, ResolveStatus, SelectedClip
 
 __all__ = [
     "ConnectorError",
+    "ForeignTargetError",
     "InvalidRatingError",
     "MultipleSelectionError",
     "NoProjectError",
     "NoSelectionError",
     "RatingChange",
+    "RatingTarget",
     "RatingValueError",
     "RatingVerificationError",
     "RatingWriteError",
@@ -38,6 +45,10 @@ __all__ = [
     "SelectedClip",
     "SelectionChangedError",
     "StaleSelectionWarning",
+    "TargetConflictError",
+    "TargetProjectChangedError",
+    "TargetRatingConflictError",
+    "TargetUnavailableError",
     "UnsupportedPlatformError",
     "UnsupportedProductError",
     "UnsupportedVersionError",

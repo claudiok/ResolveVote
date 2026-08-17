@@ -1,7 +1,7 @@
 __pycache__/
 *.py[cod]
 .venv/
+.venv-bitchat/
 *.egg-info/
 build/
 dist/
-

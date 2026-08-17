@@ -8,6 +8,7 @@ from typing import Any, Iterable
 import warnings
 
 from .errors import (
+    ForeignTargetError,
     InvalidRatingError,
     MultipleSelectionError,
     NoProjectError,
@@ -18,11 +19,14 @@ from .errors import (
     ResolveUnavailableError,
     SelectionChangedError,
     StaleSelectionWarning,
+    TargetProjectChangedError,
+    TargetRatingConflictError,
+    TargetUnavailableError,
     UnsupportedProductError,
     UnsupportedVersionError,
 )
 from .loader import load_resolve_script_module
-from .models import RatingChange, ResolveInfo, ResolveStatus, SelectedClip
+from .models import RatingChange, RatingTarget, ResolveInfo, ResolveStatus, SelectedClip
 
 
 RATING_METADATA_KEY = "Rating"
@@ -36,6 +40,7 @@ class ResolveConnector:
         if resolve is None:
             raise ResolveUnavailableError()
         self._resolve = resolve
+        self._target_owner = object()
         self._validate_host()
 
     @classmethod
@@ -100,6 +105,101 @@ class ResolveConnector:
             warnings=self._page_warnings(info.page),
         )
 
+    def capture_selected_target(
+        self,
+        expected_media_id: str | None = None,
+    ) -> RatingTarget:
+        """Capture the selected Media Pool item for a conflict-safe later write."""
+
+        self._issue_page_warning(self._resolve_info().page)
+        project = self._get_current_project()
+        item = self._get_single_selected_item(project)
+        clip = self._clip_from_item(item)
+        if expected_media_id is not None and clip.media_id != expected_media_id:
+            raise SelectionChangedError(expected_media_id, clip.media_id)
+
+        try:
+            project_id = str(project.GetUniqueId() or "")
+            item_id = str(item.GetUniqueId() or "")
+        except Exception as exc:
+            raise ResolveUnavailableError() from exc
+        if not project_id or not item_id:
+            raise ResolveUnavailableError()
+
+        return RatingTarget(
+            clip=clip,
+            project_id=project_id,
+            item_id=item_id,
+            _item=item,
+            _owner=self._target_owner,
+        )
+
+    def set_target_rating(
+        self,
+        target: RatingTarget,
+        rating: int | None,
+    ) -> RatingChange:
+        """Write a captured item without depending on the current selection.
+
+        The target is rejected if its project, item identity, media identity, or
+        original rating no longer matches the live Resolve state.
+        """
+
+        self._validate_rating_input(rating)
+        if not isinstance(target, RatingTarget) or target._owner is not self._target_owner:
+            raise ForeignTargetError()
+
+        info = self._resolve_info()
+        try:
+            project = self._get_current_project()
+        except NoProjectError as exc:
+            raise TargetProjectChangedError(target.project_id, "") from exc
+        try:
+            current_project_id = str(project.GetUniqueId() or "")
+        except Exception as exc:
+            raise ResolveUnavailableError() from exc
+        if current_project_id != target.project_id:
+            raise TargetProjectChangedError(target.project_id, current_project_id)
+
+        item = self._resolve_target_item(project, target)
+        try:
+            current_rating = self._rating_from_item(item)
+        except RatingValueError:
+            raise
+        except Exception:
+            # A proxy can become stale after its identity getters succeeded. Retry
+            # once with a fresh item found through the Media Pool folder graph.
+            item = self._find_target_item(
+                project,
+                target,
+                prefer_distinct_from=item,
+            )
+            try:
+                current_rating = self._rating_from_item(item)
+            except RatingValueError:
+                raise
+            except Exception as exc:
+                raise TargetUnavailableError(target.item_id) from exc
+
+        if current_rating != target.original_rating:
+            raise TargetRatingConflictError(target.original_rating, current_rating)
+
+        raw_rating = "" if rating is None else str(rating)
+        item = self._write_target_with_recovery(project, target, item, raw_rating, rating)
+        item, actual = self._verify_target_rating(project, target, item, rating)
+
+        after = SelectedClip(
+            media_id=target.media_id,
+            name=target.clip.name,
+            rating=actual,
+        )
+        return RatingChange(
+            clip=after,
+            previous_rating=target.original_rating,
+            rating=actual,
+            warnings=self._page_warnings(info.page),
+        )
+
     def _validate_host(self) -> None:
         try:
             product = str(self._resolve.GetProductName() or "")
@@ -124,7 +224,7 @@ class ResolveConnector:
         except Exception as exc:
             raise ResolveUnavailableError() from exc
 
-    def _get_single_selected_item(self) -> Any:
+    def _get_current_project(self) -> Any:
         try:
             project_manager = self._resolve.GetProjectManager()
             project = project_manager.GetCurrentProject() if project_manager else None
@@ -132,6 +232,11 @@ class ResolveConnector:
             raise ResolveUnavailableError() from exc
         if project is None:
             raise NoProjectError()
+        return project
+
+    def _get_single_selected_item(self, project: Any | None = None) -> Any:
+        if project is None:
+            project = self._get_current_project()
 
         try:
             media_pool = project.GetMediaPool()
@@ -144,6 +249,180 @@ class ResolveConnector:
         if len(items) != 1:
             raise MultipleSelectionError(len(items))
         return items[0]
+
+    def _resolve_target_item(self, project: Any, target: RatingTarget) -> Any:
+        item = target._item
+        try:
+            if (
+                str(item.GetUniqueId() or "") == target.item_id
+                and str(item.GetMediaId() or "") == target.media_id
+            ):
+                return item
+        except Exception:
+            pass
+        return self._find_target_item(project, target)
+
+    def _write_target_with_recovery(
+        self,
+        project: Any,
+        target: RatingTarget,
+        item: Any,
+        raw_rating: str,
+        rating: int | None,
+    ) -> Any:
+        write_exception: Exception | None = None
+        try:
+            accepted = item.SetMetadata(RATING_METADATA_KEY, raw_rating)
+        except Exception as exc:
+            accepted = False
+            write_exception = exc
+        if accepted is True:
+            return item
+
+        # A False result can be a genuinely rejected write or a stale proxy. A
+        # retry is safe only through a distinct, freshly discovered proxy whose
+        # authoritative value proves that the first call did not mutate the
+        # rating and that no manual edit has raced the operation.
+        try:
+            fresh_item = self._find_target_item(
+                project,
+                target,
+                prefer_distinct_from=item,
+                require_distinct=True,
+            )
+        except TargetUnavailableError:
+            if write_exception is not None:
+                raise RatingWriteError() from write_exception
+            raise RatingWriteError()
+
+        try:
+            fresh_rating = self._rating_from_item(fresh_item)
+        except RatingValueError:
+            raise
+        except Exception as exc:
+            raise RatingWriteError() from exc
+
+        if fresh_rating == rating:
+            # The failed call may already have applied the requested value. It
+            # did not return literal True, so do not claim success or write twice.
+            if write_exception is not None:
+                raise RatingWriteError() from write_exception
+            raise RatingWriteError()
+        if fresh_rating != target.original_rating:
+            raise TargetRatingConflictError(target.original_rating, fresh_rating)
+
+        try:
+            fresh_accepted = fresh_item.SetMetadata(RATING_METADATA_KEY, raw_rating)
+        except Exception as exc:
+            raise RatingWriteError() from exc
+        if fresh_accepted is not True:
+            raise RatingWriteError()
+        return fresh_item
+
+    def _verify_target_rating(
+        self,
+        project: Any,
+        target: RatingTarget,
+        item: Any,
+        expected: int | None,
+    ) -> tuple[Any, int | None]:
+        first_actual: int | None = None
+        first_error: Exception | None = None
+        try:
+            first_actual = self._rating_from_item(item)
+        except Exception as exc:
+            first_error = exc
+        else:
+            if first_actual == expected:
+                return item, first_actual
+
+        # SetMetadata returned True, so verification through a fresh proxy must
+        # never issue another write. This also handles stale cached read-back.
+        try:
+            fresh_item = self._find_target_item(
+                project,
+                target,
+                prefer_distinct_from=item,
+            )
+        except TargetUnavailableError:
+            if isinstance(first_error, RatingValueError):
+                raise first_error
+            raise RatingVerificationError(expected, first_actual) from first_error
+
+        try:
+            fresh_actual = self._rating_from_item(fresh_item)
+        except RatingValueError:
+            raise
+        except Exception as exc:
+            raise RatingVerificationError(expected, None) from exc
+        if fresh_actual != expected:
+            raise RatingVerificationError(expected, fresh_actual)
+        return fresh_item, fresh_actual
+
+    def _find_target_item(
+        self,
+        project: Any,
+        target: RatingTarget,
+        *,
+        prefer_distinct_from: Any | None = None,
+        require_distinct: bool = False,
+    ) -> Any:
+        try:
+            media_pool = project.GetMediaPool()
+            root = media_pool.GetRootFolder() if media_pool else None
+        except Exception as exc:
+            raise TargetUnavailableError(target.item_id) from exc
+        if root is None:
+            raise TargetUnavailableError(target.item_id)
+
+        distinct_matches: list[Any] = []
+        same_proxy_matches: list[Any] = []
+        seen_items: set[int] = set()
+        folders = [root]
+        seen_folders: set[tuple[str, object]] = set()
+        while folders:
+            folder = folders.pop()
+            try:
+                folder_id = str(folder.GetUniqueId() or "")
+            except Exception:
+                folder_id = ""
+            marker: tuple[str, object] = (
+                ("unique_id", folder_id) if folder_id else ("object_id", id(folder))
+            )
+            if marker in seen_folders:
+                continue
+            seen_folders.add(marker)
+
+            try:
+                clips = self._selection_values(folder.GetClipList())
+                subfolders = self._selection_values(folder.GetSubFolderList())
+            except Exception as exc:
+                raise TargetUnavailableError(target.item_id) from exc
+
+            for candidate in clips:
+                try:
+                    if str(candidate.GetUniqueId() or "") != target.item_id:
+                        continue
+                    if str(candidate.GetMediaId() or "") == target.media_id:
+                        candidate_marker = id(candidate)
+                        if candidate_marker in seen_items:
+                            continue
+                        seen_items.add(candidate_marker)
+                        if candidate is prefer_distinct_from:
+                            same_proxy_matches.append(candidate)
+                        else:
+                            distinct_matches.append(candidate)
+                except Exception:
+                    continue
+            folders.extend(subfolders)
+
+        if len(distinct_matches) == 1:
+            return distinct_matches[0]
+        if len(distinct_matches) > 1:
+            raise TargetUnavailableError(target.item_id)
+        if not require_distinct and len(same_proxy_matches) == 1:
+            return same_proxy_matches[0]
+        raise TargetUnavailableError(target.item_id)
 
     @staticmethod
     def _selection_values(selected: Any) -> Iterable[Any]:

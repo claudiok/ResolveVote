@@ -101,6 +101,56 @@ class SelectionChangedError(ConnectorError):
         )
 
 
+class TargetConflictError(ConnectorError):
+    """Base class for a captured target that is no longer safe to write."""
+
+    code = "target_conflict"
+    exit_code = 4
+
+
+class ForeignTargetError(TargetConflictError):
+    code = "foreign_target"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "This rating target was captured by a different Resolve connector."
+        )
+
+
+class TargetProjectChangedError(TargetConflictError):
+    code = "target_project_changed"
+
+    def __init__(self, expected_project_id: str, actual_project_id: str) -> None:
+        self.expected_project_id = expected_project_id
+        self.actual_project_id = actual_project_id
+        super().__init__(
+            "The open Resolve project changed after the rating target was captured "
+            f"(expected {expected_project_id!r}, got {actual_project_id!r})."
+        )
+
+
+class TargetUnavailableError(TargetConflictError):
+    code = "target_unavailable"
+
+    def __init__(self, item_id: str) -> None:
+        self.item_id = item_id
+        super().__init__(
+            f"The captured Media Pool item {item_id!r} is no longer available."
+        )
+
+
+class TargetRatingConflictError(TargetConflictError):
+    code = "target_rating_changed"
+
+    def __init__(self, expected: int | None, actual: int | None) -> None:
+        self.expected = expected
+        self.actual = actual
+        super().__init__(
+            "The captured clip's rating changed before the aggregate could be written "
+            f"(expected {expected!r}, got {actual!r})."
+        )
+
+
 class InvalidRatingError(ConnectorError, ValueError):
     code = "invalid_rating"
     exit_code = 2

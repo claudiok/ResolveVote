@@ -181,6 +181,74 @@ class CliTests(unittest.TestCase):
         self.assertIn("error [selection_changed]", stderr)
         self.assertEqual(clip.set_calls, [])
 
+    def test_host_bitchat_forwards_defaults_without_connecting_on_main_thread(self) -> None:
+        stdout = StringIO()
+        stderr = StringIO()
+        received: list[object] = []
+
+        def connector_factory() -> ResolveConnector:
+            raise AssertionError("the CLI must leave connection creation to the worker")
+
+        def host_runner(args, factory, out, err) -> int:  # type: ignore[no-untyped-def]
+            received.extend((args, factory, out, err))
+            return 17
+
+        code = main(
+            ["host-bitchat", "--json", "--dry-run"],
+            connector_factory=connector_factory,
+            host_runner=host_runner,
+            stdout=stdout,
+            stderr=stderr,
+        )
+
+        self.assertEqual(code, 17)
+        args = received[0]
+        self.assertEqual(args.poll_interval, 0.5)
+        self.assertEqual(args.stable_selection, 1.0)
+        self.assertEqual(args.closing_grace, 2.0)
+        self.assertEqual(args.performance_target, 15.0)
+        self.assertEqual(args.minimum_votes, 3)
+        self.assertEqual(args.discovery_announcements, 1)
+        self.assertFalse(args.count_repeat_votes)
+        self.assertTrue(args.dry_run)
+        self.assertTrue(args.json_output)
+        self.assertIs(received[1], connector_factory)
+
+    def test_host_bitchat_accepts_repeat_vote_test_mode(self) -> None:
+        received: list[object] = []
+
+        def host_runner(args, *_rest):  # type: ignore[no-untyped-def]
+            received.append(args)
+            return 0
+
+        code = main(
+            ["host-bitchat", "--count-repeat-votes"],
+            host_runner=host_runner,
+        )
+
+        self.assertEqual(code, 0)
+        self.assertTrue(received[0].count_repeat_votes)
+
+    def test_host_bitchat_validates_timing_and_minimum(self) -> None:
+        resolve, _, _ = graph()
+        for arguments in (
+            ["host-bitchat", "--poll-interval", "0"],
+            ["host-bitchat", "--stable-selection", "-1"],
+            ["host-bitchat", "--closing-grace", "-1"],
+            ["host-bitchat", "--performance-target", "0"],
+            ["host-bitchat", "--poll-interval", "nan"],
+            ["host-bitchat", "--minimum-votes", "0"],
+            ["host-bitchat", "--discovery-announcements", "-1"],
+            ["host-bitchat", "--discovery-announcements", "nope"],
+            ["host-bitchat", "--nickname", "   "],
+            ["host-bitchat", "--nickname", "x" * 256],
+        ):
+            with self.subTest(arguments=arguments):
+                code, stdout, stderr = self.invoke(arguments, ResolveConnector(resolve))
+                self.assertEqual(code, 2)
+                self.assertEqual(stdout, "")
+                self.assertIn("error [invalid_arguments]", stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

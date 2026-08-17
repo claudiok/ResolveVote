@@ -23,6 +23,14 @@ class RecordingConnector:
         self.calls.append((f"write:{target}:{rating}", threading.get_ident()))
         return "change"
 
+    def set_target_rating_and_comments(
+        self, target: object, rating: int | None, comments: str
+    ) -> str:
+        self.calls.append(
+            (f"metadata:{target}:{rating}:{comments}", threading.get_ident())
+        )
+        return "metadata-change"
+
 
 class ResolveWorkerTests(unittest.IsolatedAsyncioTestCase):
     async def test_all_connector_work_uses_one_non_main_thread(self) -> None:
@@ -37,6 +45,10 @@ class ResolveWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await worker.get_status(), "status")
         self.assertEqual(await worker.capture_selected_target("media-1"), "target")
         self.assertEqual(await worker.set_target_rating("target", 4), "change")
+        self.assertEqual(
+            await worker.set_target_rating_and_comments("target", 4, "comments"),
+            "metadata-change",
+        )
         await worker.close()
 
         thread_ids = {thread_id for _, thread_id in calls}
@@ -44,7 +56,13 @@ class ResolveWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(threading.get_ident(), thread_ids)
         self.assertEqual(
             [name for name, _ in calls],
-            ["connect", "status", "capture:media-1", "write:target:4"],
+            [
+                "connect",
+                "status",
+                "capture:media-1",
+                "write:target:4",
+                "metadata:target:4:comments",
+            ],
         )
 
     async def test_requires_start_and_close_is_idempotent(self) -> None:

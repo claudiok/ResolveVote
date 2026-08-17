@@ -63,6 +63,17 @@ class ResolveWorker:
         connector = self._require_connector()
         return await self._submit(partial(connector.set_target_rating, target, rating))
 
+    async def set_target_rating_and_comments(
+        self,
+        target: Any,
+        rating: int | None,
+        comments: str,
+    ) -> Any:
+        connector = self._require_connector()
+        return await self._submit(
+            partial(connector.set_target_rating_and_comments, target, rating, comments)
+        )
+
     async def close(self) -> None:
         if self._closed:
             return

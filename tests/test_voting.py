@@ -13,6 +13,9 @@ from resolve_vote.voting import (
     SelectionObservation,
     VotingCoordinator,
     VotingEvent,
+    normalize_voter_name,
+    parse_vote_history,
+    render_vote_history,
     round_mean_half_up,
     summarize_votes,
 )
@@ -88,6 +91,8 @@ class FakeTarget:
     media_id: str
     serial: int
     name: str
+    original_comments: str = ""
+    original_rating: int | None = None
 
 
 @dataclass(frozen=True)
@@ -106,12 +111,14 @@ class FakeResolve:
         self.selection = selection or SelectionObservation.waiting("no_selection")
         self.capture_calls: list[str | None] = []
         self.write_calls: list[tuple[FakeTarget, int]] = []
+        self.metadata_write_calls: list[tuple[FakeTarget, int | None, str]] = []
         self.capture_error: BaseException | None = None
         self.selection_error: BaseException | None = None
         self.write_error: BaseException | None = None
         self.serial = 0
         self.change = FakeChange()
         self.target_name: str | None = None
+        self.target_comments = ""
 
     async def get_selection(self) -> SelectionObservation:
         if self.selection_error:
@@ -130,12 +137,27 @@ class FakeResolve:
             media_id,
             self.serial,
             self.target_name or f"{media_id}.mov",
+            self.target_comments,
         )
 
     async def set_target_rating(self, target: FakeTarget, rating: int) -> FakeChange:
         self.write_calls.append((target, rating))
         if self.write_error:
             raise self.write_error
+        return self.change
+
+    async def set_target_rating_and_comments(
+        self,
+        target: FakeTarget,
+        rating: int | None,
+        comments: str,
+    ) -> FakeChange:
+        self.metadata_write_calls.append((target, rating, comments))
+        if rating is not None:
+            self.write_calls.append((target, rating))
+        if self.write_error:
+            raise self.write_error
+        self.target_comments = comments
         return self.change
 
 
@@ -195,6 +217,48 @@ class MeanTests(unittest.TestCase):
         self.assertFalse(small.outliers_evaluated)
         self.assertIsNone(empty.mean)
         self.assertIsNone(empty.rounded_mean)
+
+
+class VoteHistoryTests(unittest.TestCase):
+    def test_human_readable_history_preserves_existing_comments(self) -> None:
+        rendered = render_vote_history(
+            "Director's existing note",
+            {"ck": 4, "anon3822": 3, "user2": 3},
+        )
+
+        self.assertEqual(
+            rendered,
+            "Director's existing note\n---\nResolveVote votes\n"
+            "anon3822: 3\nck: 4\nuser2: 3",
+        )
+        parsed = parse_vote_history(rendered)
+        self.assertEqual(parsed.comments_base, "Director's existing note\n")
+        self.assertEqual(
+            parsed.votes,
+            (("anon3822", 3), ("ck", 4), ("user2", 3)),
+        )
+
+    def test_duplicate_names_are_preserved_as_distinct_human_readable_ballots(self) -> None:
+        rendered = render_vote_history(
+            "",
+            [("ck", 4), ("ck", 3), ("ck", 5)],
+        )
+
+        self.assertEqual(
+            rendered,
+            "---\nResolveVote votes\nck: 4\nck: 3\nck: 5",
+        )
+        self.assertEqual(
+            parse_vote_history(rendered).votes,
+            (("ck", 4), ("ck", 3), ("ck", 5)),
+        )
+
+    def test_voter_names_are_sanitized_for_one_line_format(self) -> None:
+        self.assertEqual(normalize_voter_name(" Alice:\nEditor\x1b "), "Alice- Editor")
+
+    def test_malformed_managed_history_is_rejected(self) -> None:
+        with self.assertRaises(ValueError):
+            parse_vote_history("---\nResolveVote votes\nAlice: six")
 
 
 class VotingCoordinatorTests(unittest.IsolatedAsyncioTestCase):
@@ -278,7 +342,7 @@ class VotingCoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(events.named("round_opened")), 1)
 
     async def test_unstable_selection_flicker_does_not_close_active_round(self) -> None:
-        coordinator, resolve, _, clock, _ = self.make_coordinator(
+        coordinator, resolve, _, clock, events = self.make_coordinator(
             selection=SelectionObservation.selected("media-a")
         )
         await self.open_round(coordinator, clock)
@@ -340,7 +404,7 @@ class VotingCoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(events.named("waiting")[-1].fields["reason"], "multiple_selection")
 
     async def test_revisiting_clip_opens_fresh_nonreused_code(self) -> None:
-        coordinator, resolve, _, clock, _ = self.make_coordinator(
+        coordinator, resolve, _, clock, events = self.make_coordinator(
             selection=SelectionObservation.selected("media-a"),
             codes=("K7M4", "K7M4", "P9Q2"),
             grace=0,
@@ -563,6 +627,62 @@ class VotingCoordinatorTests(unittest.IsolatedAsyncioTestCase):
         label = guidance.split("“", 1)[1].split("”", 1)[0]
         self.assertLessEqual(len(label), 48)
 
+    async def test_restores_votes_by_nickname_and_updates_one_without_losing_others(self) -> None:
+        coordinator, resolve, transport, clock, events = self.make_coordinator(
+            selection=SelectionObservation.selected("media-a"), minimum=1
+        )
+        resolve.target_comments = (
+            "Human note\n---\nResolveVote votes\nAlice: 4\nBob: 2"
+        )
+        await self.open_round(coordinator, clock)
+
+        self.assertEqual(coordinator.active_round.vote_count, 2)  # type: ignore[union-attr]
+        self.assertEqual(events.named("votes_restored")[-1].fields["vote_count"], 2)
+
+        await coordinator.handle_message(
+            message("5", peer="alice-peer", message_id="alice-update", nickname="Alice")
+        )
+        self.assertEqual(coordinator.active_round.vote_count, 2)  # type: ignore[union-attr]
+        self.assertEqual(transport.private_messages[-1], ("alice-peer", "Updated to 5★"))
+
+        await coordinator.shutdown()
+
+        self.assertEqual(len(resolve.metadata_write_calls), 1)
+        _, rating, comments = resolve.metadata_write_calls[0]
+        self.assertEqual(rating, 4)
+        self.assertEqual(
+            comments,
+            "Human note\n---\nResolveVote votes\nAlice: 5\nBob: 2",
+        )
+
+    async def test_restored_votes_without_changes_do_not_rewrite_metadata(self) -> None:
+        coordinator, resolve, _, clock, events = self.make_coordinator(
+            selection=SelectionObservation.selected("media-a"), minimum=1
+        )
+        resolve.target_comments = "---\nResolveVote votes\nAlice: 4"
+        await self.open_round(coordinator, clock)
+        await coordinator.shutdown()
+
+        self.assertEqual(resolve.metadata_write_calls, [])
+        self.assertEqual(resolve.write_calls, [])
+        self.assertEqual(events.named("round_finalized")[-1].fields["outcome"], "unchanged")
+
+    async def test_malformed_history_is_not_overwritten(self) -> None:
+        coordinator, resolve, _, clock, events = self.make_coordinator(
+            selection=SelectionObservation.selected("media-a"), minimum=1
+        )
+        resolve.target_comments = "---\nResolveVote votes\nAlice: not-a-rating"
+        await self.open_round(coordinator, clock)
+        await coordinator.handle_message(
+            message("4", peer="alice-peer", message_id="vote", nickname="Alice")
+        )
+        await coordinator.shutdown()
+
+        self.assertEqual(resolve.metadata_write_calls, [])
+        self.assertEqual(len(resolve.write_calls), 1)
+        self.assertEqual(len(events.named("vote_history_invalid")), 1)
+        self.assertEqual(len(events.named("vote_history_write_skipped")), 1)
+
     async def test_latest_vote_replaces_previous_and_duplicate_only_repeats_ack(self) -> None:
         coordinator, _, transport, clock, events = self.make_coordinator(
             selection=SelectionObservation.selected("media-a")
@@ -627,6 +747,45 @@ class VotingCoordinatorTests(unittest.IsolatedAsyncioTestCase):
 
         await coordinator.shutdown()
         self.assertEqual(resolve.write_calls[0][1], 3)
+        self.assertEqual(len(resolve.metadata_write_calls), 1)
+        self.assertEqual(
+            resolve.metadata_write_calls[0][2],
+            "---\nResolveVote votes\nanonymous: 1\nanonymous: 3\nanonymous: 5",
+        )
+
+    async def test_repeat_vote_mode_restores_duplicate_names_as_distinct_ballots(self) -> None:
+        coordinator, resolve, _, clock, events = self.make_coordinator(
+            selection=SelectionObservation.selected("media-a"),
+            minimum=1,
+            count_repeat_votes=True,
+        )
+        resolve.target_comments = "---\nResolveVote votes\nck: 2\nck: 5"
+        await self.open_round(coordinator, clock)
+
+        self.assertEqual(coordinator.active_round.vote_count, 2)  # type: ignore[union-attr]
+        self.assertEqual(events.named("votes_restored")[-1].fields["vote_count"], 2)
+
+        await coordinator.handle_message(
+            message("4", peer="one-device", message_id="new", nickname="ck")
+        )
+        await coordinator.shutdown()
+
+        self.assertEqual(
+            resolve.metadata_write_calls[0][2],
+            "---\nResolveVote votes\nck: 2\nck: 5\nck: 4",
+        )
+
+    async def test_normal_mode_collapses_duplicate_history_to_last_vote(self) -> None:
+        coordinator, resolve, _, clock, events = self.make_coordinator(
+            selection=SelectionObservation.selected("media-a"), minimum=1
+        )
+        resolve.target_comments = "---\nResolveVote votes\nck: 2\nck: 5"
+        await self.open_round(coordinator, clock)
+
+        self.assertEqual(coordinator.active_round.vote_count, 1)  # type: ignore[union-attr]
+        await coordinator.shutdown()
+        finalized = events.named("round_finalized")[-1]
+        self.assertEqual(finalized.fields["rating_counts"], (0, 0, 0, 0, 1))
 
     async def test_one_peer_ack_failure_is_logged_but_does_not_stop_host(self) -> None:
         coordinator, resolve, transport, clock, events = self.make_coordinator(
@@ -1017,6 +1176,12 @@ class VotingCoordinatorTests(unittest.IsolatedAsyncioTestCase):
                 await write_release.wait()
                 return self.change
 
+            async def set_target_rating_and_comments(
+                self, target: FakeTarget, rating: int | None, comments: str
+            ) -> FakeChange:
+                assert rating is not None
+                return await self.set_target_rating(target, rating)
+
         async def sleeper(_seconds: float) -> None:
             sleep_started.set()
             await sleep_release.wait()
@@ -1064,6 +1229,12 @@ class VotingCoordinatorTests(unittest.IsolatedAsyncioTestCase):
                 write_started.set()
                 await write_release.wait()
                 return self.change
+
+            async def set_target_rating_and_comments(
+                self, target: FakeTarget, rating: int | None, comments: str
+            ) -> FakeChange:
+                assert rating is not None
+                return await self.set_target_rating(target, rating)
 
         resolve = BlockingResolve(SelectionObservation.selected("media-a"))
         transport = FakeTransport()

@@ -16,12 +16,15 @@ from .errors import (
     SelectionChangedError,
     StaleSelectionWarning,
     TargetConflictError,
+    TargetCommentsConflictError,
     TargetProjectChangedError,
     TargetRatingConflictError,
     TargetUnavailableError,
     UnsupportedPlatformError,
     UnsupportedProductError,
     UnsupportedVersionError,
+    VoteMetadataVerificationError,
+    VoteMetadataWriteError,
 )
 from .models import RatingChange, RatingTarget, ResolveInfo, ResolveStatus, SelectedClip
 
@@ -46,10 +49,13 @@ __all__ = [
     "SelectionChangedError",
     "StaleSelectionWarning",
     "TargetConflictError",
+    "TargetCommentsConflictError",
     "TargetProjectChangedError",
     "TargetRatingConflictError",
     "TargetUnavailableError",
     "UnsupportedPlatformError",
     "UnsupportedProductError",
     "UnsupportedVersionError",
+    "VoteMetadataVerificationError",
+    "VoteMetadataWriteError",
 ]

@@ -151,6 +151,34 @@ class TargetRatingConflictError(TargetConflictError):
         )
 
 
+class TargetCommentsConflictError(TargetConflictError):
+    code = "target_comments_changed"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "The captured clip's Comments metadata changed while voting; "
+            "ResolveVote did not overwrite it."
+        )
+
+
+class VoteMetadataWriteError(ConnectorError):
+    code = "vote_metadata_write_rejected"
+    exit_code = 5
+
+    def __init__(self) -> None:
+        super().__init__("Resolve rejected the combined Rating and Comments metadata write.")
+
+
+class VoteMetadataVerificationError(ConnectorError):
+    code = "vote_metadata_verification_failed"
+    exit_code = 5
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Resolve accepted the Rating and Comments write but read-back differed."
+        )
+
+
 class InvalidRatingError(ConnectorError, ValueError):
     code = "invalid_rating"
     exit_code = 2

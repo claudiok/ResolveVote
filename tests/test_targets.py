@@ -10,6 +10,7 @@ from resolve_vote.errors import (
     RatingWriteError,
     SelectionChangedError,
     TargetProjectChangedError,
+    TargetCommentsConflictError,
     TargetRatingConflictError,
     TargetUnavailableError,
 )
@@ -30,7 +31,11 @@ class CapturedTargetTests(unittest.TestCase):
 
     def test_capture_exposes_an_immutable_identity_snapshot(self) -> None:
         clip = FakeClip(
-            name="still.jpg", media_id="media-a", unique_id="item-a", rating="4"
+            name="still.jpg",
+            media_id="media-a",
+            unique_id="item-a",
+            rating="4",
+            comments="Director note",
         )
         connector, _, _ = self._connector_graph(clip)
 
@@ -41,6 +46,7 @@ class CapturedTargetTests(unittest.TestCase):
         self.assertEqual(target.item_id, "item-a")
         self.assertEqual(target.media_id, "media-a")
         self.assertEqual(target.original_rating, 4)
+        self.assertEqual(target.original_comments, "Director note")
         self.assertNotIn("FakeClip", repr(target))
 
     def test_capture_expected_media_id_mismatch(self) -> None:
@@ -321,6 +327,33 @@ class CapturedTargetTests(unittest.TestCase):
 
         self.assertIsNone(change.rating)
         self.assertEqual(clip.set_calls, [("Rating", "")])
+
+    def test_writes_rating_and_comments_in_one_metadata_call(self) -> None:
+        clip = FakeClip(unique_id="item-a", rating="2", comments="Human note")
+        connector, resolve, _ = self._connector_graph(clip)
+        target = connector.capture_selected_target()
+        comments = "Human note\n---\nResolveVote votes\nAlice: 5"
+
+        change = connector.set_target_rating_and_comments(target, 5, comments)
+
+        self.assertEqual(change.rating, 5)
+        self.assertEqual(
+            clip.batch_set_calls,
+            [{"Rating": "5", "Comments": comments}],
+        )
+        self.assertEqual(clip.GetMetadata("Comments"), comments)
+        self.assertEqual(resolve.project_manager.save_calls, 0)
+
+    def test_manual_comments_change_rejects_combined_write(self) -> None:
+        clip = FakeClip(unique_id="item-a", rating="2", comments="Original")
+        connector, _, _ = self._connector_graph(clip)
+        target = connector.capture_selected_target()
+        clip.metadata["Comments"] = "Manual edit"
+
+        with self.assertRaises(TargetCommentsConflictError):
+            connector.set_target_rating_and_comments(target, 5, "Vote history")
+
+        self.assertEqual(clip.set_calls, [])
 
 
 if __name__ == "__main__":

@@ -104,6 +104,18 @@ class _HostResolveFacade:
     async def set_target_rating(self, target: Any, rating: int) -> Any:
         return await self._worker.set_target_rating(target, rating)
 
+    async def set_target_rating_and_comments(
+        self,
+        target: Any,
+        rating: int | None,
+        comments: str,
+    ) -> Any:
+        return await self._worker.set_target_rating_and_comments(
+            target,
+            rating,
+            comments,
+        )
+
 
 class _HostReporter:
     """Render coordinator events for an operator without exposing clip details."""
@@ -134,6 +146,8 @@ class _HostReporter:
             "acknowledgement_failed",
             "resolve_write_cancelled",
             "resolve_warning",
+            "vote_history_invalid",
+            "vote_history_write_skipped",
             "resolve_failed",
             "transport_failed",
             "host_failed",
@@ -153,7 +167,13 @@ class _HostReporter:
             if fields.get("count_repeat_votes"):
                 modes.append("repeat-vote test mode")
             suffix = f" ({'; '.join(modes)})" if modes else ""
-            return f"Bitchat host {fields['nickname']} is ready{suffix}."
+            message = f"Bitchat host {fields['nickname']} is ready{suffix}."
+            if fields.get("count_repeat_votes"):
+                message += (
+                    " Repeated ballots from one nickname are stored as separate "
+                    "Resolve Comments entries."
+                )
+            return message
         if name == "discovery_announced":
             return (
                 "Public discovery announcement "
@@ -171,7 +191,15 @@ class _HostReporter:
         if name == "waiting":
             return f"Waiting for Resolve: {fields.get('reason', 'unknown')}."
         if name == "round_opened":
-            return f"Poll {fields['code']} opened{_HostReporter._clip_suffix(fields)}."
+            restored = int(fields.get("restored_vote_count") or 0)
+            return (
+                f"Poll {fields['code']} opened{_HostReporter._clip_suffix(fields)}. "
+                f"Previous votes restored from Resolve metadata: {restored}."
+            )
+        if name == "votes_restored":
+            # The count is already present on round_opened. Keep this event in
+            # JSONL diagnostics without printing a duplicate human message.
+            return None
         if name == "round_closing":
             return (
                 f"Poll {fields['code']}{_HostReporter._clip_suffix(fields)} "
@@ -192,6 +220,13 @@ class _HostReporter:
             return _HostReporter._finalized_message(fields)
         if name == "resolve_warning":
             return f"warning: {fields.get('warning', 'Resolve selection may be stale')}"
+        if name == "vote_history_invalid":
+            return (
+                "warning: the existing ResolveVote section in Comments is malformed; "
+                "it will not be overwritten."
+            )
+        if name == "vote_history_write_skipped":
+            return "warning: individual vote history was not written to Comments."
         if name == "acknowledgement_failed":
             return "warning: a vote was recorded but its private acknowledgement failed."
         if name == "resolve_write_cancelled":
@@ -267,11 +302,20 @@ class _HostReporter:
                 else "Tukey outliers none"
             )
 
+        metadata_status = ""
+        if fields.get("comments_written"):
+            metadata_status = " Resolve Comments updated."
+        elif fields.get("vote_history_persistence_enabled") is False:
+            metadata_status = " Resolve Comments persistence disabled."
+        else:
+            metadata_status = " Resolve Comments unchanged."
+
         return (
             f"{prefix}{vote_count} votes; distribution {distribution}; "
             f"mean {rating_sum}/{vote_count} = {mean:.3f} → {rounded}★; "
             f"median {median:.2f}; "
             f"{mode_text}; {outlier_text}; {fields['outcome']}."
+            f"{metadata_status}"
         )
 
     @staticmethod

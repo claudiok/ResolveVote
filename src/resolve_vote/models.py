@@ -24,6 +24,7 @@ class RatingTarget:
     clip: SelectedClip
     project_id: str
     item_id: str
+    original_comments: str
     _item: Any = field(repr=False, compare=False)
     _owner: object = field(repr=False, compare=False)
 

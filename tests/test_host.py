@@ -29,6 +29,7 @@ class FakeTarget:
     project_id: str = "project-1"
     item_id: str = "item-1"
     media_id: str = "media-1"
+    original_comments: str = ""
 
 
 class FakeWorker:
@@ -53,6 +54,12 @@ class FakeWorker:
         return self.target
 
     async def set_target_rating(self, target, rating):  # type: ignore[no-untyped-def]
+        self.write_calls.append((target, rating))
+        return object()
+
+    async def set_target_rating_and_comments(  # type: ignore[no-untyped-def]
+        self, target, rating, comments
+    ):
         self.write_calls.append((target, rating))
         return object()
 
@@ -283,7 +290,11 @@ class ReporterTests(unittest.TestCase):
             )
         )
 
-        self.assertEqual(stdout.getvalue(), "Poll K7M4 opened (“Secret.mov”).\n")
+        self.assertEqual(
+            stdout.getvalue(),
+            "Poll K7M4 opened (“Secret.mov”). "
+            "Previous votes restored from Resolve metadata: 0.\n",
+        )
         self.assertIn("Secret.mov", stdout.getvalue())
         self.assertNotIn("private-media-id", stdout.getvalue())
         self.assertEqual(stderr.getvalue(), "")
@@ -311,6 +322,8 @@ class ReporterTests(unittest.TestCase):
                 "rounded_mean": 4,
                 "outlier_counts": (1, 0, 0, 0, 0),
                 "outliers_evaluated": True,
+                "comments_written": True,
+                "vote_history_persistence_enabled": True,
                 "outcome": "written",
             },
         )
@@ -319,8 +332,56 @@ class ReporterTests(unittest.TestCase):
             message,
             "Poll K7M4 (“IMG_2042.jpg”) finalized: 8 votes; "
             "distribution 1★×1, 4★×5, 5★×2; mean 31/8 = 3.875 → 4★; "
-            "median 4.00; mode 4★; Tukey outliers 1★×1; written.",
+            "median 4.00; mode 4★; Tukey outliers 1★×1; written. "
+            "Resolve Comments updated.",
         )
+
+    def test_restored_votes_are_visible_to_operator(self) -> None:
+        message = _HostReporter._human_message(
+            "round_opened",
+            {
+                "code": "K7M4",
+                "clip_name": "IMG_2042.jpg",
+                "restored_vote_count": 3,
+            },
+        )
+
+        self.assertEqual(
+            message,
+            "Poll K7M4 opened (“IMG_2042.jpg”). "
+            "Previous votes restored from Resolve metadata: 3.",
+        )
+
+    def test_repeat_vote_mode_reports_repeated_metadata_entries(self) -> None:
+        ready = _HostReporter._human_message(
+            "bitchat_ready",
+            {
+                "nickname": "ResolveVote",
+                "count_repeat_votes": True,
+                "dry_run": False,
+            },
+        )
+        finalized = _HostReporter._human_message(
+            "round_finalized",
+            {
+                "code": "K7M4",
+                "vote_count": 1,
+                "rating_sum": 4,
+                "rating_counts": (0, 0, 0, 1, 0),
+                "mean": 4.0,
+                "median": 4.0,
+                "modes": (4,),
+                "rounded_mean": 4,
+                "outlier_counts": (0, 0, 0, 0, 0),
+                "outliers_evaluated": False,
+                "comments_written": True,
+                "vote_history_persistence_enabled": True,
+                "outcome": "written",
+            },
+        )
+
+        self.assertIn("stored as separate Resolve Comments entries", ready or "")
+        self.assertTrue((finalized or "").endswith("Resolve Comments updated."))
 
     def test_acknowledgement_failure_is_a_nonidentifying_warning(self) -> None:
         stdout = StringIO()

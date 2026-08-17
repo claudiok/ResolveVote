@@ -20,16 +20,20 @@ from .errors import (
     SelectionChangedError,
     StaleSelectionWarning,
     TargetProjectChangedError,
+    TargetCommentsConflictError,
     TargetRatingConflictError,
     TargetUnavailableError,
     UnsupportedProductError,
     UnsupportedVersionError,
+    VoteMetadataVerificationError,
+    VoteMetadataWriteError,
 )
 from .loader import load_resolve_script_module
 from .models import RatingChange, RatingTarget, ResolveInfo, ResolveStatus, SelectedClip
 
 
 RATING_METADATA_KEY = "Rating"
+COMMENTS_METADATA_KEY = "Comments"
 MINIMUM_RESOLVE_MAJOR = 21
 
 
@@ -125,11 +129,16 @@ class ResolveConnector:
             raise ResolveUnavailableError() from exc
         if not project_id or not item_id:
             raise ResolveUnavailableError()
+        try:
+            original_comments = self._comments_from_item(item)
+        except Exception as exc:
+            raise ResolveUnavailableError() from exc
 
         return RatingTarget(
             clip=clip,
             project_id=project_id,
             item_id=item_id,
+            original_comments=original_comments,
             _item=item,
             _owner=self._target_owner,
         )
@@ -197,6 +206,100 @@ class ResolveConnector:
             clip=after,
             previous_rating=target.original_rating,
             rating=actual,
+            warnings=self._page_warnings(info.page),
+        )
+
+    def set_target_rating_and_comments(
+        self,
+        target: RatingTarget,
+        rating: int | None,
+        comments: str,
+    ) -> RatingChange:
+        """Conflict-safely write a captured rating and Comments value together."""
+
+        self._validate_rating_input(rating)
+        if not isinstance(comments, str):
+            raise TypeError("comments must be a string")
+        if not isinstance(target, RatingTarget) or target._owner is not self._target_owner:
+            raise ForeignTargetError()
+
+        info = self._resolve_info()
+        try:
+            project = self._get_current_project()
+        except NoProjectError as exc:
+            raise TargetProjectChangedError(target.project_id, "") from exc
+        try:
+            current_project_id = str(project.GetUniqueId() or "")
+        except Exception as exc:
+            raise ResolveUnavailableError() from exc
+        if current_project_id != target.project_id:
+            raise TargetProjectChangedError(target.project_id, current_project_id)
+
+        item = self._resolve_target_item(project, target)
+        try:
+            current_rating = self._rating_from_item(item)
+            current_comments = self._comments_from_item(item)
+        except RatingValueError:
+            raise
+        except Exception:
+            item = self._find_target_item(project, target, prefer_distinct_from=item)
+            try:
+                current_rating = self._rating_from_item(item)
+                current_comments = self._comments_from_item(item)
+            except RatingValueError:
+                raise
+            except Exception as exc:
+                raise TargetUnavailableError(target.item_id) from exc
+
+        if current_rating != target.original_rating:
+            raise TargetRatingConflictError(target.original_rating, current_rating)
+        if current_comments != target.original_comments:
+            raise TargetCommentsConflictError()
+
+        raw_rating = "" if rating is None else str(rating)
+        payload = {
+            RATING_METADATA_KEY: raw_rating,
+            COMMENTS_METADATA_KEY: comments,
+        }
+        try:
+            accepted = item.SetMetadata(payload)
+        except Exception as exc:
+            raise VoteMetadataWriteError() from exc
+        if accepted is not True:
+            raise VoteMetadataWriteError()
+
+        first_error: Exception | None = None
+        try:
+            actual_rating = self._rating_from_item(item)
+            actual_comments = self._comments_from_item(item)
+        except Exception as exc:
+            first_error = exc
+        else:
+            if actual_rating == rating and actual_comments == comments:
+                return RatingChange(
+                    clip=SelectedClip(target.media_id, target.clip.name, actual_rating),
+                    previous_rating=target.original_rating,
+                    rating=actual_rating,
+                    warnings=self._page_warnings(info.page),
+                )
+
+        try:
+            fresh_item = self._find_target_item(
+                project,
+                target,
+                prefer_distinct_from=item,
+            )
+            actual_rating = self._rating_from_item(fresh_item)
+            actual_comments = self._comments_from_item(fresh_item)
+        except Exception as exc:
+            raise VoteMetadataVerificationError() from (first_error or exc)
+        if actual_rating != rating or actual_comments != comments:
+            raise VoteMetadataVerificationError()
+
+        return RatingChange(
+            clip=SelectedClip(target.media_id, target.clip.name, actual_rating),
+            previous_rating=target.original_rating,
+            rating=actual_rating,
             warnings=self._page_warnings(info.page),
         )
 
@@ -441,6 +544,13 @@ class ResolveConnector:
 
     def _rating_from_item(self, item: Any) -> int | None:
         return self.normalize_rating(item.GetMetadata(RATING_METADATA_KEY))
+
+    @staticmethod
+    def _comments_from_item(item: Any) -> str:
+        value = item.GetMetadata(COMMENTS_METADATA_KEY)
+        if value is None:
+            return ""
+        return str(value)
 
     @staticmethod
     def normalize_rating(raw_value: object) -> int | None:

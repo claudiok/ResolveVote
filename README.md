@@ -157,13 +157,18 @@ print(change.clip.name, change.previous_rating, change.rating)
 ```
 
 `capture_selected_target(expected_media_id=None)` records the project unique
-ID, Media Pool item unique ID, media ID, original rating, clip snapshot, and a
-retained SDK item handle. `set_target_rating(target, rating)` can recover a
+ID, Media Pool item unique ID, media ID, original rating and Comments values,
+clip snapshot, and a retained SDK item handle. `set_target_rating(target,
+rating)` can recover a
 stale SDK handle by recursively searching the project's Media Pool folders.
 It writes only if all identifiers still match, the same project remains open,
 and the rating has not changed since capture. This prevents an aggregate from
 overwriting a manual rating edit. Targets are connector-owned; do not construct
 or modify them yourself.
+
+The voting host uses `set_target_rating_and_comments(target, rating, comments)`
+to submit Rating and Comments through one metadata call. It verifies both
+values and rejects the operation if either captured value changed first.
 
 `get_rating()` returns an integer from 1 through 5 or `None`. Resolve values
 that are missing, empty, or `"0"` normalize to `None`. Clearing always writes
@@ -257,8 +262,8 @@ not want the aggregate written to Resolve.
 Malformed ratings and expired or wrong-round legacy commands receive fresh
 instructions for the current poll. Private poll notifications are intentionally opt-in: the
 host remembers peers that have DMed it during this process, but it does not
-unsolicitedly message every unrelated Bitchat peer detected nearby. Poll
-New-poll instructions and vote acknowledgements are sent only by DM. Closing
+unsolicitedly message every unrelated Bitchat peer detected nearby. New-poll
+instructions and vote acknowledgements are sent only by DM. Closing
 and finalization details remain in the operator CLI and diagnostics; the public
 `#mesh` receives no per-poll or vote-count traffic. The in-memory
 participant list is discarded when the host exits.
@@ -279,6 +284,37 @@ messages receive guidance but do not become votes. Duplicate transport messages
 do not add votes. Each cryptographic Bitchat peer ID gets one current vote; this
 is soft duplicate control for a device identity, not proof of one human or
 physical presence in the room.
+
+### Persistent vote history
+
+ResolveVote stores the latest normal-mode ballot for each Bitchat nickname in
+the selected clip's Resolve `Comments` metadata. Existing human comments are
+preserved, and a managed terminal section remains deliberately readable:
+
+```text
+Director's existing note
+---
+ResolveVote votes
+anon3822: 3
+ck: 4
+user2: 3
+```
+
+When that clip is selected again, these ballots are restored into the new
+round. A returning voter with the same case-insensitive nickname updates the
+stored ballot; voters who do not respond keep their previous value. The CLI
+reports how many votes were restored. A manual Comments edit made while a poll
+is open causes a non-writing target conflict rather than being overwritten.
+Malformed managed sections are also left untouched.
+
+Nicknames are human-friendly but not strong identities: duplicate names can be
+disambiguated only for that write, and a renamed user appears new. Raw
+cryptographic peer IDs remain in the private JSONL diagnostics, not in Resolve
+Comments. Repeat-vote test mode stores repeated ballots as repeated lines with
+the same nickname and restores each line as a distinct ballot. If that history
+is later opened in normal mode, only the last entry for each case-insensitive
+nickname is retained. `--dry-run` does not write Comments. ResolveVote still
+never saves the Resolve project automatically.
 
 ### Round lifecycle and Resolve writes
 

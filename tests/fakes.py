@@ -16,6 +16,7 @@ class FakeClip:
         media_id: str = "media-1",
         unique_id: str = "item-1",
         rating: object = MISSING,
+        comments: object = MISSING,
         set_result: object = True,
         apply_write: bool = True,
         write_transform: Callable[[str], object] | None = None,
@@ -34,6 +35,8 @@ class FakeClip:
         self.metadata: dict[str, object] = {}
         if rating is not MISSING:
             self.metadata["Rating"] = rating
+        if comments is not MISSING:
+            self.metadata["Comments"] = comments
         self.set_result = set_result
         self.apply_write = apply_write
         self.write_transform = write_transform
@@ -45,6 +48,7 @@ class FakeClip:
         self.metadata_failures = metadata_failures
         self.read_failures_after_set = read_failures_after_set
         self.set_calls: list[tuple[str, str]] = []
+        self.batch_set_calls: list[dict[str, str]] = []
 
     def GetName(self) -> str:
         self._require_available()
@@ -74,17 +78,38 @@ class FakeClip:
             return dict(self.metadata)
         return self.metadata.get(key, "")
 
-    def SetMetadata(self, key: str, value: str) -> object:
+    def SetMetadata(
+        self,
+        key: str | dict[str, str],
+        value: str | None = None,
+    ) -> object:
         self._require_available()
-        self.set_calls.append((key, value))
+        if isinstance(key, dict):
+            payload = dict(key)
+            self.batch_set_calls.append(payload)
+            self.set_calls.extend(payload.items())
+        else:
+            assert value is not None
+            payload = {key: value}
+            self.set_calls.append((key, value))
         if self.set_exception is not None:
             if self.apply_before_set_exception:
-                stored = self.write_transform(value) if self.write_transform else value
-                self.metadata[key] = stored
+                for metadata_key, metadata_value in payload.items():
+                    stored = (
+                        self.write_transform(metadata_value)
+                        if self.write_transform
+                        else metadata_value
+                    )
+                    self.metadata[metadata_key] = stored
             raise self.set_exception
         if self.apply_write and (self.set_result is True or self.apply_on_rejection):
-            stored = self.write_transform(value) if self.write_transform else value
-            self.metadata[key] = stored
+            for metadata_key, metadata_value in payload.items():
+                stored = (
+                    self.write_transform(metadata_value)
+                    if self.write_transform
+                    else metadata_value
+                )
+                self.metadata[metadata_key] = stored
         return self.set_result
 
     def _require_available(self) -> None:

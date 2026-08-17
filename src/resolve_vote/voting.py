@@ -8,7 +8,7 @@ time-based state machine deterministic in unit tests.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 import re
@@ -48,6 +48,13 @@ class ResolveVotingFacade(Protocol):
     ) -> Any: ...
 
     async def set_target_rating(self, target: Any, rating: int) -> Any: ...
+
+    async def set_target_rating_and_comments(
+        self,
+        target: Any,
+        rating: int | None,
+        comments: str,
+    ) -> Any: ...
 
 
 class EventSink(Protocol):
@@ -160,7 +167,12 @@ class _Round:
     display_name: str
     opened_at: float
     votes: dict[object, int] = field(default_factory=dict)
+    voter_names: dict[object, str] = field(default_factory=dict)
     revisions: dict[str, int] = field(default_factory=dict)
+    comments_base: str = ""
+    vote_history_valid: bool = True
+    restored_vote_count: int = 0
+    votes_changed: bool = False
     phase: RoundPhase = RoundPhase.OPEN
     closing_deadline: float | None = None
     finalized: bool = False
@@ -194,6 +206,12 @@ class VoteStatistics:
     upper_outlier_fence: float | None
 
 
+@dataclass(frozen=True, slots=True)
+class VoteHistory:
+    comments_base: str
+    votes: tuple[tuple[str, int], ...]
+
+
 class _NullEventSink:
     def emit(self, event: VotingEvent) -> None:
         del event
@@ -210,6 +228,7 @@ _NONFATAL_TARGET_CODES = frozenset(
         "project_changed",
         "rating_conflict",
         "target_conflict",
+        "target_comments_changed",
         "target_deleted",
         "target_identity_mismatch",
         "target_item_changed",
@@ -232,6 +251,7 @@ _MAX_TRACKED_MESSAGES = 10_000
 _MAX_PENDING_ACKNOWLEDGEMENTS = 10_000
 _MAX_KNOWN_PARTICIPANTS = 10_000
 _CLIP_LABEL_MAX_CHARACTERS = 48
+_VOTE_HISTORY_MARKER = "---\nResolveVote votes\n"
 # The package delays its signed identity announce by 0.4 seconds after a phone
 # subscribes to the Mac peripheral.  Sending our signed public message before
 # that announce can make the phone discard it as coming from an unknown key.
@@ -336,6 +356,71 @@ def _median(values: tuple[int, ...]) -> float:
     if len(values) % 2:
         return float(values[midpoint])
     return (values[midpoint - 1] + values[midpoint]) / 2
+
+
+def parse_vote_history(comments: str) -> VoteHistory:
+    """Parse the terminal human-readable ResolveVote section, if present."""
+
+    if comments.startswith(_VOTE_HISTORY_MARKER):
+        marker_index = 0
+    else:
+        needle = "\n" + _VOTE_HISTORY_MARKER
+        found = comments.rfind(needle)
+        if found < 0:
+            return VoteHistory(comments, {})
+        marker_index = found + 1
+
+    base = comments[:marker_index]
+    body = comments[marker_index + len(_VOTE_HISTORY_MARKER) :]
+    votes: list[tuple[str, int]] = []
+    for line in body.splitlines():
+        if not line.strip():
+            continue
+        name, separator, raw_rating = line.rpartition(": ")
+        normalized_name = normalize_voter_name(name)
+        if not separator or normalized_name != name or raw_rating not in {
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+        }:
+            raise ValueError("Malformed ResolveVote vote history in Comments metadata")
+        votes.append((normalized_name, int(raw_rating)))
+    return VoteHistory(base, tuple(votes))
+
+
+def render_vote_history(
+    comments_base: str,
+    votes: Mapping[str, int] | Iterable[tuple[str, int]],
+) -> str:
+    """Append a deterministic human-readable vote section to preserved comments."""
+
+    items = (
+        sorted(votes.items(), key=lambda item: item[0].casefold())
+        if isinstance(votes, Mapping)
+        else list(votes)
+    )
+    lines = [
+        f"{normalize_voter_name(name)}: {rating}"
+        for name, rating in items
+    ]
+    if not lines:
+        return comments_base
+    separator = "" if not comments_base or comments_base.endswith("\n") else "\n"
+    return f"{comments_base}{separator}{_VOTE_HISTORY_MARKER}" + "\n".join(lines)
+
+
+def normalize_voter_name(raw_name: object) -> str:
+    characters: list[str] = []
+    for character in str(raw_name or "anonymous"):
+        if character.isspace():
+            characters.append(" ")
+            continue
+        if unicodedata.category(character).startswith("C"):
+            continue
+        characters.append("-" if character == ":" else character)
+    return (" ".join("".join(characters).split())[:48] or "anonymous")
 
 
 class VotingCoordinator:
@@ -700,21 +785,61 @@ class VotingCoordinator:
 
         code = self._next_code()
         self._used_codes.add(code)
-        self._active = _Round(
+        original_comments = str(getattr(target, "original_comments", "") or "")
+        history_valid = True
+        try:
+            history = parse_vote_history(original_comments)
+        except ValueError:
+            history = VoteHistory(original_comments, ())
+            history_valid = False
+            self._emit(
+                "vote_history_invalid",
+                timestamp=now,
+                code=code,
+                clip_name=self._target_display_name(target),
+            )
+
+        current = _Round(
             code=code,
             selection_id=observation.selection_id or observation.media_id,
             target=target,
             display_name=self._target_display_name(target),
             opened_at=now,
+            comments_base=history.comments_base,
+            vote_history_valid=history_valid,
         )
+        if self.count_repeat_votes:
+            for index, (name, rating) in enumerate(history.votes):
+                vote_key = ("history", index, name.casefold())
+                current.votes[vote_key] = rating
+                current.voter_names[vote_key] = name
+        else:
+            collapsed: dict[str, tuple[str, int]] = {}
+            for name, rating in history.votes:
+                collapsed[name.casefold()] = (name, rating)
+            for name, rating in collapsed.values():
+                vote_key = ("history", name.casefold())
+                current.votes[vote_key] = rating
+                current.voter_names[vote_key] = name
+        current.restored_vote_count = len(current.votes)
+        self._active = current
         self._waiting_marker = None
         self._emit(
             "round_opened",
             timestamp=now,
             code=code,
             clip_name=self._active.display_name,
+            restored_vote_count=current.restored_vote_count,
             performance_target_seconds=self.performance_target_seconds,
         )
+        if current.votes:
+            self._emit(
+                "votes_restored",
+                timestamp=now,
+                code=code,
+                clip_name=current.display_name,
+                vote_count=len(current.votes),
+            )
         await self._notify_known_participants_of_round(self._active)
 
     async def _handle_message_locked(
@@ -817,13 +942,33 @@ class VotingCoordinator:
         assert current is not None
 
         rating = int(raw_rating)
+        voter_name = normalize_voter_name(message.nickname or "anonymous")
         vote_key: object = (
             (message.peer_id, message.message_id)
             if self.count_repeat_votes
             else message.peer_id
         )
-        updated = not self.count_repeat_votes and vote_key in current.votes
+        historical_key: object | None = None
+        if not self.count_repeat_votes and vote_key not in current.votes:
+            historical_key = next(
+                (
+                    existing_key
+                    for existing_key, existing_name in current.voter_names.items()
+                    if isinstance(existing_key, tuple)
+                    and existing_key[0] == "history"
+                    and existing_name.casefold() == voter_name.casefold()
+                ),
+                None,
+            )
+        updated = not self.count_repeat_votes and (
+            vote_key in current.votes or historical_key is not None
+        )
+        if historical_key is not None:
+            current.votes.pop(historical_key, None)
+            current.voter_names.pop(historical_key, None)
         current.votes[vote_key] = rating
+        current.voter_names[vote_key] = voter_name
+        current.votes_changed = True
         revision = current.revisions.get(message.peer_id, 0) + 1
         current.revisions[message.peer_id] = revision
         acknowledgement = (
@@ -1037,51 +1182,88 @@ class VotingCoordinator:
         statistics = summarize_votes(tuple(current.votes.values()))
         rating: int | None = None
         outcome = "below_minimum"
+        comments_written = False
         fatal: BaseException | None = None
 
-        if vote_count >= self.minimum_votes:
+        rating_eligible = vote_count >= self.minimum_votes
+        if rating_eligible:
             rating = statistics.rounded_mean
             assert rating is not None
-            if self.dry_run:
-                outcome = "dry_run"
-            else:
-                current.write_attempted = True
-                try:
-                    change = await self._resolve.set_target_rating(current.target, rating)
-                except asyncio.CancelledError:
-                    # A synchronous Resolve call submitted to the worker cannot
-                    # be retracted once it starts.  Propagate cancellation and
-                    # record that its eventual outcome is deliberately unknown.
-                    self._emit(
-                        "resolve_write_cancelled",
-                        code=current.code,
-                        operation="set_target_rating",
-                        outcome="unknown",
-                        write_may_have_completed=True,
+        comments_to_write: str | None = None
+        if (
+            current.votes_changed
+            and current.vote_history_valid
+        ):
+            comments_to_write = render_vote_history(
+                current.comments_base,
+                self._vote_history_for_round(current),
+            )
+        elif current.votes_changed and not current.vote_history_valid:
+            self._emit(
+                "vote_history_write_skipped",
+                code=current.code,
+                clip_name=current.display_name,
+                reason="invalid_existing_history",
+            )
+
+        should_write = current.votes_changed and (
+            rating_eligible or comments_to_write is not None
+        )
+        if should_write and self.dry_run:
+            outcome = "dry_run"
+        elif should_write:
+            current.write_attempted = True
+            requested_rating = rating if rating_eligible else getattr(
+                current.target,
+                "original_rating",
+                None,
+            )
+            try:
+                if comments_to_write is not None:
+                    change = await self._resolve.set_target_rating_and_comments(
+                        current.target,
+                        requested_rating,
+                        comments_to_write,
                     )
-                    raise
-                except Exception as exc:
-                    if self._is_conflict(exc):
-                        outcome = "target_conflict"
-                        self._emit(
-                            "resolve_conflict",
-                            code=current.code,
-                            error=self._error_code(exc),
-                        )
-                    else:
-                        outcome = "write_failed"
-                        fatal = exc
-                        self._emit(
-                            "resolve_failed",
-                            code=current.code,
-                            operation="set_target_rating",
-                            error=self._error_code(exc),
-                        )
+                    comments_written = True
                 else:
-                    outcome = "written"
-                    warnings = tuple(getattr(change, "warnings", ()) or ())
-                    for warning in warnings:
-                        self._emit("resolve_warning", warning=warning)
+                    change = await self._resolve.set_target_rating(current.target, rating)
+            except asyncio.CancelledError:
+                # A synchronous Resolve call submitted to the worker cannot
+                # be retracted once it starts. Propagate cancellation and
+                # record that its eventual outcome is deliberately unknown.
+                self._emit(
+                    "resolve_write_cancelled",
+                    code=current.code,
+                    operation="set_target_metadata",
+                    outcome="unknown",
+                    write_may_have_completed=True,
+                )
+                raise
+            except Exception as exc:
+                if self._is_conflict(exc):
+                    outcome = "target_conflict"
+                    self._emit(
+                        "resolve_conflict",
+                        code=current.code,
+                        error=self._error_code(exc),
+                    )
+                else:
+                    outcome = "write_failed"
+                    fatal = exc
+                    self._emit(
+                        "resolve_failed",
+                        code=current.code,
+                        operation="set_target_metadata",
+                        error=self._error_code(exc),
+                    )
+            else:
+                outcome = "written" if rating_eligible else "below_minimum"
+                warnings = tuple(getattr(change, "warnings", ()) or ())
+                for warning in warnings:
+                    self._emit("resolve_warning", warning=warning)
+        elif rating_eligible:
+            outcome = "unchanged"
 
         elapsed = self._clock() - current.opened_at
         acknowledgements_pending = sum(
@@ -1106,6 +1288,9 @@ class VotingCoordinator:
             outlier_method="tukey_1_5_iqr",
             lower_outlier_fence=statistics.lower_outlier_fence,
             upper_outlier_fence=statistics.upper_outlier_fence,
+            comments_written=comments_written,
+            restored_vote_count=current.restored_vote_count,
+            vote_history_persistence_enabled=True,
             outcome=outcome,
             duration_seconds=max(0.0, elapsed),
             within_performance_target=(elapsed <= self.performance_target_seconds),
@@ -1119,6 +1304,23 @@ class VotingCoordinator:
 
         if fatal is not None:
             raise fatal
+
+    def _vote_history_for_round(self, current: _Round) -> list[tuple[str, int]]:
+        history: list[tuple[str, int]] = []
+        folded_names: set[str] = set()
+        for key, rating in current.votes.items():
+            name = normalize_voter_name(current.voter_names.get(key, "anonymous"))
+            label = name
+            if not self.count_repeat_votes and label.casefold() in folded_names:
+                suffix = ""
+                if isinstance(key, str):
+                    suffix = "".join(character for character in key if character.isalnum())[-4:]
+                label = normalize_voter_name(f"{name} ({suffix.upper() or 'duplicate'})")
+            folded_names.add(label.casefold())
+            history.append((label, rating))
+        if not self.count_repeat_votes:
+            history.sort(key=lambda item: item[0].casefold())
+        return history
 
     async def _broadcast(self, content: str) -> None:
         try:

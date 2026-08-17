@@ -1,4 +1,4 @@
-# ResolveVote Voter: signing and TestFlight checklist
+# ResolveVoter: signing and TestFlight checklist
 
 The checked-in project builds without signing. Distribution requires values
 that cannot be inferred from source control: an active paid Apple Developer
@@ -30,18 +30,17 @@ Apple's current definitions are in
 
 The embedded transport uses published cryptographic building blocks for Noise
 private sessions and signed identities, including Curve25519/Ed25519,
-ChaChaPoly/SHA-256, and secp256k1 support. The project conservatively sets
-`ITSAppUsesNonExemptEncryption` to `true`, so App Store Connect will require an
-explicit export-compliance determination rather than silently claiming an
-exemption.
+ChaChaPoly/SHA-256, and secp256k1 support. For the current distribution plan,
+which excludes France, App Store Connect determined from the submitted answers
+that no encryption documentation is required. The project therefore sets
+`ITSAppUsesNonExemptEncryption` to `false`; this declares that the encryption is
+exempt from documentation, not that the app contains no encryption.
 
-In **App Information > App Encryption Documentation**, answer Apple's current
-questions for the intended distribution countries before submitting a beta.
-If Apple determines no documentation is required, update the Info.plist value
-as Apple instructs. If documentation is required, attach the approved document
-to the build and add Apple's provided compliance key to the app. Export
-classification is a legal/account-holder determination and is not completed by
-the source code alone.
+Repeat the App Store Connect determination before submitting if the
+cryptography changes or if the app will become available in France. If Apple
+then requires documentation, attach the approved document to the build, set
+`ITSAppUsesNonExemptEncryption` to `true`, and add Apple's provided compliance
+key. Export classification remains a legal/account-holder determination.
 
 See Apple's
 [`Overview of export compliance`](https://developer.apple.com/help/app-store-connect/manage-app-information/overview-of-export-compliance)
@@ -61,7 +60,7 @@ and
 
 TestFlight builds are available for at most 90 days. Public-link testers do not
 need to give the developer their names or email addresses, but they do need the
-TestFlight app and must keep ResolveVote Voter foregrounded while voting.
+TestFlight app and must keep ResolveVoter foregrounded while voting.
 Refer to Apple's
 [`TestFlight overview`](https://developer.apple.com/help/app-store-connect/test-a-beta-version/testflight-overview)
 and

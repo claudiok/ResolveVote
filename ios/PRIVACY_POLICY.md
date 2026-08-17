@@ -1,4 +1,4 @@
-# ResolveVote Voter privacy policy template
+# ResolveVoter privacy policy template
 
 > Replace the bracketed operator details, publish this policy at a stable HTTPS
 > URL, and enter that URL in App Store Connect before external TestFlight
@@ -6,7 +6,7 @@
 
 Last updated: 17 August 2026
 
-ResolveVote Voter has no account system, advertising, analytics, or internet
+ResolveVoter has no account system, advertising, analytics, or internet
 service. While the app is visible, it uses Bluetooth Low Energy to communicate
 through a local Bitchat-compatible mesh.
 

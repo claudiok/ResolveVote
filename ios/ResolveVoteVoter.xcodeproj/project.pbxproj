@@ -30,7 +30,7 @@
 		200000000000000000000007 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		200000000000000000000008 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		200000000000000000000009 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
-		20000000000000000000000A /* ResolveVote Voter.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "ResolveVote Voter.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		20000000000000000000000A /* ResolveVoter.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ResolveVoter.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		20000000000000000000000B /* ThirdPartyNotices.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = ThirdPartyNotices.txt; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -75,7 +75,7 @@
 		400000000000000000000003 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				20000000000000000000000A /* ResolveVote Voter.app */,
+				20000000000000000000000A /* ResolveVoter.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -100,8 +100,8 @@
 				800000000000000000000001 /* ResolveVoteMesh */,
 				800000000000000000000002 /* ResolveVoteVoterCore */,
 			);
-			productName = "ResolveVote Voter";
-			productReference = 20000000000000000000000A /* ResolveVote Voter.app */;
+			productName = ResolveVoter;
+			productReference = 20000000000000000000000A /* ResolveVoter.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -219,8 +219,8 @@
 				INFOPLIST_FILE = ResolveVoteVoter/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.resolvevote.voter;
-				PRODUCT_NAME = "ResolveVote Voter";
+				PRODUCT_BUNDLE_IDENTIFIER = info.kopper.resolvevoter;
+				PRODUCT_NAME = ResolveVoter;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -241,8 +241,8 @@
 				INFOPLIST_FILE = ResolveVoteVoter/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.resolvevote.voter;
-				PRODUCT_NAME = "ResolveVote Voter";
+				PRODUCT_BUNDLE_IDENTIFIER = info.kopper.resolvevoter;
+				PRODUCT_NAME = ResolveVoter;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
 				SWIFT_EMIT_LOC_STRINGS = YES;

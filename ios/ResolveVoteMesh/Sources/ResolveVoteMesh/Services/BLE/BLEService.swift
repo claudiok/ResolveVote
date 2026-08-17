@@ -634,7 +634,7 @@ final class BLEService: NSObject {
               peripheralManager == nil,
               !isPanicSuspended else { return }
 
-        // ResolveVote Voter is deliberately foreground-only and does not
+        // ResolveVoter is deliberately foreground-only and does not
         // declare Core Bluetooth background modes. Supplying restoration
         // identifiers without those modes makes CoreBluetooth terminate the
         // app on iOS, so construct ordinary foreground managers here.

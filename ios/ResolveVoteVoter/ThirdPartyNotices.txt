@@ -1,4 +1,4 @@
-ResolveVote Voter third-party notices
+ResolveVoter third-party notices
 
 Bitchat
 -------

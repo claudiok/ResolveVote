@@ -16,7 +16,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "500000000000000000000001"
-               BuildableName = "ResolveVote Voter.app"
+               BuildableName = "ResolveVoter.app"
                BlueprintName = "ResolveVoteVoter"
                ReferencedContainer = "container:ResolveVoteVoter.xcodeproj">
             </BuildableReference>
@@ -43,7 +43,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "500000000000000000000001"
-            BuildableName = "ResolveVote Voter.app"
+            BuildableName = "ResolveVoter.app"
             BlueprintName = "ResolveVoteVoter"
             ReferencedContainer = "container:ResolveVoteVoter.xcodeproj">
          </BuildableReference>
@@ -59,7 +59,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "500000000000000000000001"
-            BuildableName = "ResolveVote Voter.app"
+            BuildableName = "ResolveVoter.app"
             BlueprintName = "ResolveVoteVoter"
             ReferencedContainer = "container:ResolveVoteVoter.xcodeproj">
          </BuildableReference>

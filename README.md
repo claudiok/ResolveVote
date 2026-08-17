@@ -6,7 +6,7 @@ dependency-free connector/CLI and an experimental, local Bitchat BLE-mesh
 voting host.
 
 The voting spike lets people use either unmodified Bitchat iOS/Android apps or
-the dedicated SwiftUI **ResolveVote Voter** iPhone app under `ios/`. The host
+the dedicated SwiftUI **ResolveVoter** iPhone app under `ios/`. The host
 announces itself publicly, participants vote privately over BLE, and
 ResolveVote writes the rounded group result back to the clip when the round
 closes. Participants do not need an account, OS-level Bluetooth pairing,
@@ -36,7 +36,7 @@ Bluetooth central and peripheral support, and Bluetooth permission for the
 Terminal or Python process that runs it. The pinned native dependency stack
 does not currently publish Python 3.14 macOS wheels.
 
-Building ResolveVote Voter requires Xcode 15 or newer. Its deployment target is
+Building ResolveVoter requires Xcode 15 or newer. Its deployment target is
 iOS 16, but BLE interoperability must be exercised on a physical iPhone—the
 Simulator build verifies compilation and UI only.
 
@@ -189,7 +189,7 @@ read-back-verified metadata operation.
 ResolveVote never saves the Resolve project. Resolve Live Save or the operator
 remains responsible for persistence.
 
-## ResolveVote Voter iOS app
+## ResolveVoter iOS app
 
 [`ios/ResolveVoteVoter.xcodeproj`](ios/ResolveVoteVoter.xcodeproj) contains the
 standalone SwiftUI voter app. It has no chat screen: after a required display
@@ -440,7 +440,7 @@ do not add votes. Each cryptographic Bitchat peer ID gets one current vote; this
 is soft duplicate control for a device identity, not proof of one human or
 physical presence in the room.
 
-ResolveVote Voter performs those DM steps automatically. It recognizes the
+ResolveVoter performs those DM steps automatically. It recognizes the
 tagged signed announcement, sends `rv-client 1`, consumes only authenticated
 private `rv-event 1` responses from the chosen peer ID, and always sends the
 explicit internal round code behind a star button. Unmodified Bitchat clients

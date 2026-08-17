@@ -76,6 +76,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_json_option(clear_command)
 
+    clear_overlay_clients = commands.add_parser(
+        "clear-overlay-clients",
+        help="forget persisted overlay client positions",
+    )
+    _add_json_option(clear_overlay_clients)
+
     host_command = commands.add_parser(
         "host-bitchat",
         help="run the experimental local Bitchat BLE voting host",
@@ -264,6 +270,33 @@ def main(
 
                 host_runner = run_bitchat_host_command
             return host_runner(args, connector_factory, out, err)
+
+        if args.command == "clear-overlay-clients":
+            from .overlay import DEFAULT_CLIENT_REGISTRY_PATH, clear_client_registry
+
+            cleared = clear_client_registry(DEFAULT_CLIENT_REGISTRY_PATH)
+            if args.json_output:
+                _write_json(
+                    {
+                        "ok": True,
+                        "cleared": cleared,
+                        "path": str(DEFAULT_CLIENT_REGISTRY_PATH),
+                    },
+                    out,
+                )
+            elif cleared:
+                print(
+                    "Cleared persisted overlay client positions: "
+                    f"{DEFAULT_CLIENT_REGISTRY_PATH}",
+                    file=out,
+                )
+            else:
+                print(
+                    "No persisted overlay client registry was found: "
+                    f"{DEFAULT_CLIENT_REGISTRY_PATH}",
+                    file=out,
+                )
+            return 0
 
         connector = connector_factory()
         if args.command == "status":

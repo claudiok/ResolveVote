@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from io import StringIO
 import json
+from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
 
 from resolve_vote import ResolveConnector, ResolveUnavailableError
 from resolve_vote.cli import main
@@ -273,6 +276,32 @@ class CliTests(unittest.TestCase):
         self.assertTrue(received[0].overlay)
         self.assertFalse(received[0].overlay_no_window)
         self.assertEqual(received[0].overlay_port, 9876)
+
+    def test_clear_overlay_clients_does_not_connect_to_resolve(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            registry = Path(temporary) / "overlay-clients.json"
+            registry.write_text('{"version":1,"slots":{}}\n', encoding="utf-8")
+            stdout = StringIO()
+            stderr = StringIO()
+
+            def connector_factory() -> ResolveConnector:
+                raise AssertionError("clearing overlay clients must not connect")
+
+            with patch(
+                "resolve_vote.overlay.DEFAULT_CLIENT_REGISTRY_PATH",
+                registry,
+            ):
+                code = main(
+                    ["clear-overlay-clients"],
+                    connector_factory=connector_factory,
+                    stdout=stdout,
+                    stderr=stderr,
+                )
+
+            self.assertEqual(code, 0)
+            self.assertFalse(registry.exists())
+            self.assertIn("Cleared persisted overlay client positions", stdout.getvalue())
+            self.assertEqual(stderr.getvalue(), "")
 
     def test_host_bitchat_validates_timing_and_minimum(self) -> None:
         resolve, _, _ = graph()

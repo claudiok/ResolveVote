@@ -1354,7 +1354,7 @@ class VotingCoordinator:
         if not peer_id:
             return
         existing = self._known_participants.pop(peer_id, None)
-        self._known_participants[peer_id] = _Participant(
+        participant = _Participant(
             nickname=nickname or (existing.nickname if existing else None),
             client_protocol=(
                 client_protocol
@@ -1362,9 +1362,29 @@ class VotingCoordinator:
                 else (existing.client_protocol if existing else None)
             ),
         )
+        self._known_participants[peer_id] = participant
         while len(self._known_participants) > _MAX_KNOWN_PARTICIPANTS:
             oldest = next(iter(self._known_participants))
             self._known_participants.pop(oldest, None)
+        if participant != existing:
+            current = self._active
+            self._emit(
+                "participant_known",
+                peer_id=peer_id,
+                nickname=(
+                    normalize_voter_name(participant.nickname)
+                    if participant.nickname
+                    else None
+                ),
+                client_protocol=participant.client_protocol,
+                code=current.code if current else None,
+                rating=(
+                    self._vote_for_participant(current, peer_id, participant.nickname)
+                    if current
+                    else None
+                ),
+                vote_revision=(current.revisions.get(peer_id, 0) if current else 0),
+            )
 
     async def _acknowledge(
         self,
@@ -1565,7 +1585,46 @@ class VotingCoordinator:
             stddev=_population_standard_deviation(values),
             rounded_mean=statistics.rounded_mean,
             rating_counts=statistics.rating_counts,
+            clients=self._client_snapshots(current),
         )
+
+    def _client_snapshots(self, current: _Round) -> tuple[Mapping[str, object], ...]:
+        return tuple(
+            {
+                "peer_id": peer_id,
+                "nickname": (
+                    normalize_voter_name(participant.nickname)
+                    if participant.nickname
+                    else None
+                ),
+                "rating": self._vote_for_participant(
+                    current,
+                    peer_id,
+                    participant.nickname,
+                ),
+                "vote_revision": current.revisions.get(peer_id, 0),
+            }
+            for peer_id, participant in self._known_participants.items()
+        )
+
+    @classmethod
+    def _vote_for_participant(
+        cls,
+        current: _Round,
+        peer_id: str,
+        nickname: str | None,
+    ) -> int | None:
+        direct = current.votes.get(peer_id)
+        if direct is not None:
+            return direct
+        repeated = [
+            rating
+            for key, rating in current.votes.items()
+            if isinstance(key, tuple) and key and key[0] == peer_id
+        ]
+        if repeated:
+            return repeated[-1]
+        return cls._vote_for_nickname(current, nickname)
 
     def _vote_history_for_round(self, current: _Round) -> list[tuple[str, int]]:
         history: list[tuple[str, int]] = []

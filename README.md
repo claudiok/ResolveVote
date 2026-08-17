@@ -357,6 +357,32 @@ the native macOS floating-window level, follows all Spaces, and remains above
 ordinary Resolve windows. You can drag it by its background and close it with
 the standard window close control.
 
+The bottom grid always shows two rows of 20 participant positions. Empty gray
+circles are slots for clients that have not connected yet. A connected
+participant receives a stable color derived from the SHA-256 hash of its
+Bitchat peer ID: its dot is faint before voting and bright after either a
+restored or newly submitted vote. Returning identities retain that color across
+host runs. Client 41 and later extend onto additional 20-column rows. Votes
+submitted during the current round add a small ring that fades from the
+participant color to gray and disappears in about one second. Each
+replacement/repeat vote restarts that brief pulse. Restored metadata votes are
+bright immediately but do not receive a fresh-vote ring.
+
+Overlay positions are retained across host runs in the permission-restricted
+`~/Library/Application Support/ResolveVote/overlay-clients.json` registry.
+It contains SHA-256 peer-ID hashes and slot numbers, but no raw peer IDs,
+nicknames, ratings, or messages. These hashes are still stable identifiers and
+therefore link devices across sessions. Stop the host, then delete all saved
+position assignments with:
+
+```sh
+resolve-vote clear-overlay-clients
+```
+
+Colors remain derived from the current Bitchat identity; clearing the registry
+only forgets positions. A Bitchat identity reset or reinstall creates a new
+color and position.
+
 The canonical display is an HTTP page served only on the Mac's loopback
 interface at `http://127.0.0.1:8765/`; it is not reachable from participant
 phones or the room LAN. `--overlay-no-window` serves that page without opening

@@ -563,9 +563,20 @@ class VotingCoordinatorTests(unittest.IsolatedAsyncioTestCase):
                 "client_protocol": 1,
             },
         )
+        self.assertEqual(
+            dict(events.named("participant_known")[0].fields),
+            {
+                "peer_id": "ios-peer",
+                "nickname": "Alice",
+                "client_protocol": 1,
+                "code": None,
+                "rating": None,
+                "vote_revision": 0,
+            },
+        )
 
     async def test_structured_client_receives_open_poll_and_restored_vote(self) -> None:
-        coordinator, resolve, transport, clock, _ = self.make_coordinator(
+        coordinator, resolve, transport, clock, events = self.make_coordinator(
             selection=SelectionObservation.selected("media-a")
         )
         resolve.target_name = "IMG_2042.jpg"
@@ -593,6 +604,9 @@ class VotingCoordinatorTests(unittest.IsolatedAsyncioTestCase):
                 "version": 1,
             },
         )
+        known = events.named("participant_known")[-1].fields
+        self.assertEqual(known["rating"], 4)
+        self.assertEqual(known["vote_revision"], 0)
 
     async def test_structured_vote_is_round_bound_and_acknowledged(self) -> None:
         coordinator, resolve, transport, clock, _ = self.make_coordinator(
@@ -817,6 +831,18 @@ class VotingCoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             [event.fields["updated"] for event in recorded],
             [False, True],
+        )
+        clients = events.named("round_snapshot")[-1].fields["clients"]
+        self.assertEqual(
+            clients,
+            (
+                {
+                    "peer_id": "abc12345",
+                    "nickname": "Alice",
+                    "rating": 2,
+                    "vote_revision": 2,
+                },
+            ),
         )
 
     async def test_private_dm_opts_in_and_receives_next_round_notification(self) -> None:

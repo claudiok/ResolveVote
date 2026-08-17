@@ -29,7 +29,7 @@ from .errors import (
 )
 from .resolve_worker import ResolveWorker
 from .voting import SelectionObservation, VotingCoordinator, VotingEvent
-from .overlay import OverlayError, OverlayServer
+from .overlay import DEFAULT_CLIENT_REGISTRY_PATH, OverlayError, OverlayServer
 
 
 DEFAULT_IDENTITY_DIRECTORY = (
@@ -608,11 +608,12 @@ def run_bitchat_host_command(
 
     overlay: OverlayServer | None = None
     if config.overlay:
-        overlay = OverlayServer(
-            config.overlay_port,
-            open_window=config.overlay_open_window,
-        )
         try:
+            overlay = OverlayServer(
+                config.overlay_port,
+                open_window=config.overlay_open_window,
+                client_registry_path=DEFAULT_CLIENT_REGISTRY_PATH,
+            )
             overlay.start()
         except OverlayError as exc:
             logger.close()

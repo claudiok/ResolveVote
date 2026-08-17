@@ -54,9 +54,9 @@ class BitchatHostConnectionError(ConnectorError):
 
 @dataclass(frozen=True, slots=True)
 class BitchatHostConfig:
-    poll_interval: float = 0.5
-    stable_selection: float = 1.0
-    closing_grace: float = 2.0
+    poll_interval: float = 0.2
+    stable_selection: float = 0.3
+    closing_grace: float = 0.0
     performance_target: float = 15.0
     minimum_votes: int = 1
     discovery_announcements: int = 1

@@ -213,9 +213,9 @@ The complete host options are:
 
 | Option | Default | Purpose |
 | --- | ---: | --- |
-| `--poll-interval SECONDS` | `0.5` | Interval between Resolve selection checks |
-| `--stable-selection SECONDS` | `1.0` | How long a new selection state must remain unchanged |
-| `--closing-grace SECONDS` | `2.0` | In-flight voting window after a stable selection change |
+| `--poll-interval SECONDS` | `0.2` | Interval between Resolve selection checks |
+| `--stable-selection SECONDS` | `0.3` | How long a new selection state must remain unchanged |
+| `--closing-grace SECONDS` | `0` | In-flight voting window after a stable selection change |
 | `--performance-target SECONDS` | `15.0` | Round-duration target reported in metrics |
 | `--minimum-votes COUNT` | `1` | Ballots required for a rating write |
 | `--discovery-announcements COUNT` | `1` | Public startup announcements; `0` disables them |
@@ -292,18 +292,15 @@ announcement has no marker. This makes discovery more resilient to transient
 BLE and sender-identity readiness. Public Bitchat
 messages have no delivery receipts, so the host can confirm the active route
 and queueing but cannot prove that a particular phone displayed a message.
-After one selection remains stable for one second, ResolveVote captures that
+After one selection remains stable for 0.3 seconds, ResolveVote captures that
 clip and opens a round with a fresh four-character internal code that is not
 reused during the host session. It privately announces the selected clip name
 to opted-in participants, shortened to 48 characters when necessary. Internal
 codes are not shown in normal voter messages. Vote acknowledgements contain
 only that participant's recorded value.
 
-When a different selection state remains stable, the old poll enters its
-two-second closing grace. Its internal code continues accepting legacy
-in-flight private commands during that window; a single number still targets
-that closing poll. ResolveVote
-then finalizes the captured old clip before it
+When a different selection state remains stable, ResolveVote immediately
+finalizes the captured old clip before it
 opens a round for the new clip, so polls never overlap. Revisiting a clip opens
 a new round with a new code.
 

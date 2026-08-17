@@ -349,8 +349,8 @@ class VotingCoordinator:
         event_sink: EventSink | None = None,
         clock: Callable[[], float] = time.monotonic,
         sleeper: Callable[[float], Awaitable[None]] = asyncio.sleep,
-        selection_stable_seconds: float = 1.0,
-        closing_grace_seconds: float = 2.0,
+        selection_stable_seconds: float = 0.3,
+        closing_grace_seconds: float = 0.0,
         minimum_votes: int = 1,
         performance_target_seconds: float = 15.0,
         discovery_announcements: int = 1,
@@ -464,7 +464,7 @@ class VotingCoordinator:
         )
         await self._announce_discovery_if_reachable(self._clock())
 
-    async def run(self, *, poll_interval: float = 0.5) -> None:
+    async def run(self, *, poll_interval: float = 0.2) -> None:
         """Poll Resolve until shutdown is requested or a fatal failure is raised."""
 
         if poll_interval <= 0:

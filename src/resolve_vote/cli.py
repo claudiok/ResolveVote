@@ -82,23 +82,23 @@ def build_parser() -> argparse.ArgumentParser:
     host_command.add_argument(
         "--poll-interval",
         type=_positive_float,
-        default=0.5,
+        default=0.2,
         metavar="SECONDS",
-        help="seconds between Resolve selection polls (default: 0.5)",
+        help="seconds between Resolve selection polls (default: 0.2)",
     )
     host_command.add_argument(
         "--stable-selection",
         type=_nonnegative_float,
-        default=1.0,
+        default=0.3,
         metavar="SECONDS",
-        help="time a selection must remain unchanged (default: 1.0)",
+        help="time a selection must remain unchanged (default: 0.3)",
     )
     host_command.add_argument(
         "--closing-grace",
         type=_nonnegative_float,
-        default=2.0,
+        default=0.0,
         metavar="SECONDS",
-        help="in-flight voting grace after a stable change (default: 2.0)",
+        help="in-flight voting grace after a stable change (default: 0)",
     )
     host_command.add_argument(
         "--performance-target",

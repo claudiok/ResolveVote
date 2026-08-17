@@ -203,9 +203,9 @@ class CliTests(unittest.TestCase):
 
         self.assertEqual(code, 17)
         args = received[0]
-        self.assertEqual(args.poll_interval, 0.5)
-        self.assertEqual(args.stable_selection, 1.0)
-        self.assertEqual(args.closing_grace, 2.0)
+        self.assertEqual(args.poll_interval, 0.2)
+        self.assertEqual(args.stable_selection, 0.3)
+        self.assertEqual(args.closing_grace, 0.0)
         self.assertEqual(args.performance_target, 15.0)
         self.assertEqual(args.minimum_votes, 1)
         self.assertEqual(args.discovery_announcements, 1)

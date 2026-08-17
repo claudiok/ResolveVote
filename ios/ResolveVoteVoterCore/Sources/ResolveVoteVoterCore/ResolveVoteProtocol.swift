@@ -27,17 +27,33 @@ public enum ResolveVoteProtocol {
         guard let envelope = try? JSONDecoder().decode(Envelope.self, from: json) else {
             return nil
         }
+        let revision: PollStateRevision?
+        switch (envelope.session, envelope.version) {
+        case (nil, nil):
+            // Keep compatibility with the first ResolveVote host spike.
+            revision = nil
+        case let (session?, version?)
+            where !session.isEmpty && session.count <= 64 && version >= 0:
+            revision = PollStateRevision(session: session, version: version)
+        default:
+            return nil
+        }
         switch envelope.type {
         case "poll":
             switch envelope.state {
             case "waiting":
-                return .pollWaiting
+                return .pollWaiting(revision: revision)
             case "open":
                 guard let code = envelope.code,
                       let clip = envelope.clip,
                       voteCommand(code: code, rating: 1) != nil else { return nil }
                 let previous = envelope.previousVote.flatMap { (1...5).contains($0) ? $0 : nil }
-                return .pollOpen(code: code, clip: clip, previousVote: previous)
+                return .pollOpen(
+                    code: code,
+                    clip: clip,
+                    previousVote: previous,
+                    revision: revision
+                )
             default:
                 return nil
             }
@@ -64,9 +80,11 @@ public enum ResolveVoteProtocol {
         let previousVote: Int?
         let rating: Int?
         let result: String?
+        let session: String?
+        let version: Int?
 
         enum CodingKeys: String, CodingKey {
-            case type, state, code, clip, rating, result
+            case type, state, code, clip, rating, result, session, version
             case previousVote = "previous_vote"
         }
     }

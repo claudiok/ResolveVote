@@ -213,6 +213,19 @@ host -> client: rv-event 1 {"type":"vote_ack",...}
 host -> client: rv-event 1 {"type":"error",...}
 ```
 
+Poll-state events include a per-host-process `session` token and a monotonically
+increasing `version`. The app rejects older or retired-session state, so delayed
+mesh packets cannot replace a newer clip. It retries `rv-client 1` with bounded
+backoff until an authenticated current-state response arrives. A transient peer
+snapshot loss keeps the current clip visible for a five-second reconnect grace,
+marks the host as reconnecting, and disables voting. A sustained loss changes
+the connection status to host lost but retains the last authenticated clip;
+only an explicit signed host `waiting` event changes the screen to “Waiting for
+the next clip.” Transitions from an open poll to `waiting` are presented only
+after 500 milliseconds, so a short handoff to the next clip does not flash the
+hourglass; the logical round still closes immediately and voting is disabled
+during that interval.
+
 The Mac's human-readable, signed public discovery message ends in
 `[rv-host:1]`. Tagged announcements take precedence over the backward-compatible
 `ResolveVote`/`ResolveVote-*` nickname heuristic. Clip names, votes, and results

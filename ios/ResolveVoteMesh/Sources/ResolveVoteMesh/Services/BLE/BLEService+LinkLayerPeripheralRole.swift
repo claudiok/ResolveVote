@@ -85,7 +85,7 @@ extension BLEService: CBPeripheralManagerDelegate {
         }
     }
     
-    #if os(iOS)
+    #if RESOLVEVOTE_ENABLE_BLUETOOTH_RESTORATION
     func peripheralManager(_ peripheral: CBPeripheralManager, willRestoreState dict: [String: Any]) {
         guard !isPanicSuspended else {
             peripheral.stopAdvertising()

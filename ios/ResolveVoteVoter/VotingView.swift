@@ -85,7 +85,7 @@ struct VotingView: View {
 
     @ViewBuilder
     private var pollTitle: some View {
-        switch store.poll {
+        switch store.displayedPoll {
         case .waiting:
             VStack(spacing: 8) {
                 Image(systemName: "hourglass")

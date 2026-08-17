@@ -19,7 +19,7 @@ import Foundation
 // MARK: - CBCentralManagerDelegate
 
 extension BLEService: CBCentralManagerDelegate {
-    #if os(iOS)
+    #if RESOLVEVOTE_ENABLE_BLUETOOTH_RESTORATION
     func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any]) {
         let restoredPeripherals = (dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral]) ?? []
         guard !isPanicSuspended else {

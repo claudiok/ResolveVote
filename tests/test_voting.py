@@ -313,6 +313,7 @@ class VotingCoordinatorTests(unittest.IsolatedAsyncioTestCase):
             count_repeat_votes=count_repeat_votes,
             dry_run=dry_run,
             code_factory=lambda: next(code_iterator),
+            state_session="TESTHOST",
         )
         return coordinator, resolve, transport, clock, events
 
@@ -547,7 +548,12 @@ class VotingCoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(peer_id, "ios-peer")
         self.assertEqual(
             structured_payload(content),
-            {"type": "poll", "state": "waiting"},
+            {
+                "type": "poll",
+                "state": "waiting",
+                "session": "TESTHOST",
+                "version": 0,
+            },
         )
         self.assertEqual(
             dict(events.named("client_registered")[0].fields),
@@ -583,6 +589,8 @@ class VotingCoordinatorTests(unittest.IsolatedAsyncioTestCase):
                 "code": "K7M4",
                 "clip": "IMG_2042.jpg",
                 "previous_vote": 4,
+                "session": "TESTHOST",
+                "version": 1,
             },
         )
 
@@ -628,6 +636,8 @@ class VotingCoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(poll["state"], "open")
         self.assertEqual(poll["code"], "P9Q2")
         self.assertEqual(poll["clip"], "media-b.mov")
+        self.assertEqual(poll["session"], "TESTHOST")
+        self.assertEqual(poll["version"], 2)
 
     async def test_structured_client_gets_waiting_state_when_selection_clears(self) -> None:
         coordinator, resolve, transport, clock, _ = self.make_coordinator(
@@ -653,7 +663,12 @@ class VotingCoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(transport.private_messages), 1)
         self.assertEqual(
             structured_payload(transport.private_messages[0][1]),
-            {"type": "poll", "state": "waiting"},
+            {
+                "type": "poll",
+                "state": "waiting",
+                "session": "TESTHOST",
+                "version": 2,
+            },
         )
 
     async def test_structured_wrong_round_gets_error_then_current_state(self) -> None:
@@ -750,7 +765,12 @@ class VotingCoordinatorTests(unittest.IsolatedAsyncioTestCase):
             [structured_payload(content) for _, content in transport.private_messages],
             [
                 {"type": "error", "code": "no_active_poll"},
-                {"type": "poll", "state": "waiting"},
+                {
+                    "type": "poll",
+                    "state": "waiting",
+                    "session": "TESTHOST",
+                    "version": 0,
+                },
             ],
         )
 

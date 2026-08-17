@@ -128,9 +128,24 @@ public struct PendingVote: Equatable, Sendable {
     public let command: String
 }
 
+public struct PollStateRevision: Equatable, Sendable {
+    public let session: String
+    public let version: Int
+
+    public init(session: String, version: Int) {
+        self.session = session
+        self.version = version
+    }
+}
+
 public enum ResolveVoteHostEvent: Equatable, Sendable {
-    case pollWaiting
-    case pollOpen(code: String, clip: String, previousVote: Int?)
+    case pollWaiting(revision: PollStateRevision?)
+    case pollOpen(
+        code: String,
+        clip: String,
+        previousVote: Int?,
+        revision: PollStateRevision?
+    )
     case voteAcknowledgement(code: String, rating: Int, result: String)
     case error(code: String)
 }

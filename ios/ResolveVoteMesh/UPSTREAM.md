@@ -24,4 +24,6 @@ Audited ResolveVote transport patches:
   Bitchat clients. Upstream sends Debug builds to a separate test UUID.
 - Core Bluetooth managers omit state-restoration identifiers because the v1
   voter is foreground-only and intentionally declares no Bluetooth background
-  modes.
+  modes. Their optional `willRestoreState` delegate callbacks are compiled out
+  for the same reason; implementing those callbacks without restoration
+  identifiers causes Core Bluetooth API-misuse diagnostics.

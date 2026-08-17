@@ -142,6 +142,7 @@ final class VoterSessionStoreTests: XCTestCase {
         XCTAssertEqual(store.selectedHost?.id, "HOST0001")
         XCTAssertEqual(store.selectedHost?.isConnected, false)
         XCTAssertEqual(store.rememberedHostID, "HOST0001")
+        XCTAssertEqual(store.poll, .open(code: "K7M4", clip: "clip.mov"))
 
         transport.emit(.peers([VoterPeer(
             id: "HOST9999", nickname: "ResolveVote-other", isConnected: true,
@@ -151,20 +152,174 @@ final class VoterSessionStoreTests: XCTestCase {
         XCTAssertEqual(store.selectedHost?.id, "HOST0001")
     }
 
+    func testReconnectPreservesPollAndRequestsFreshState() {
+        connectAndOpen()
+        transport.sent.removeAll()
+
+        transport.emit(.peers([]))
+        XCTAssertEqual(store.poll, .open(code: "K7M4", clip: "clip.mov"))
+        XCTAssertFalse(store.isVotingEnabled)
+
+        transport.emit(.peers([hostPeer()]))
+        XCTAssertEqual(store.poll, .open(code: "K7M4", clip: "clip.mov"))
+        XCTAssertEqual(transport.sent.last?.content, "rv-client 1")
+    }
+
+    func testAutomaticSelectionRefreshDoesNotResetAnOpenPoll() {
+        connectAndOpen(previousVote: 4)
+        let sentCount = transport.sent.count
+
+        store.selectAutomaticallyIfUnambiguous()
+
+        XCTAssertEqual(store.poll, .open(code: "K7M4", clip: "clip.mov"))
+        XCTAssertEqual(store.displayedPoll, .open(code: "K7M4", clip: "clip.mov"))
+        XCTAssertEqual(store.selectedVote, 4)
+        XCTAssertEqual(transport.sent.count, sentCount)
+    }
+
+    func testSustainedHostLossRetainsLastAuthenticatedPoll() async {
+        rebuildStore(hostLossGrace: .milliseconds(20))
+        connectAndOpen()
+
+        transport.emit(.peers([]))
+        XCTAssertEqual(store.poll, .open(code: "K7M4", clip: "clip.mov"))
+        try? await Task.sleep(for: .milliseconds(40))
+
+        XCTAssertEqual(store.poll, .open(code: "K7M4", clip: "clip.mov"))
+        XCTAssertEqual(store.selectedHost?.isConnected, false)
+        XCTAssertEqual(
+            store.feedback,
+            .error("ResolveVote host lost. Searching for the same identity…")
+        )
+    }
+
+    func testStateSyncRetriesUntilPollStateArrives() async {
+        rebuildStore(stateSyncRetryDelays: [.milliseconds(10)])
+        transport.emit(.peers([hostPeer()]))
+        store.selectAutomaticallyIfUnambiguous()
+        XCTAssertEqual(helloCount, 1)
+
+        try? await Task.sleep(for: .milliseconds(25))
+        XCTAssertGreaterThanOrEqual(helloCount, 2)
+
+        transport.emit(.message(structuredMessage(
+            json: #"{"type":"poll","state":"waiting","session":"HOST-A","version":0}"#
+        )))
+        let countAfterState = helloCount
+        try? await Task.sleep(for: .milliseconds(25))
+        XCTAssertEqual(helloCount, countAfterState)
+    }
+
+    func testBriefWaitingStateIsNotPresented() async {
+        rebuildStore(briefWaitingSuppression: .milliseconds(25))
+        connectAndOpen()
+
+        transport.emit(.message(structuredMessage(
+            json: #"{"type":"poll","state":"waiting"}"#
+        )))
+        XCTAssertEqual(store.poll, .waiting)
+        XCTAssertEqual(store.displayedPoll, .open(code: "K7M4", clip: "clip.mov"))
+
+        transport.emit(.message(structuredMessage(
+            json: #"{"type":"poll","state":"open","code":"NEXT","clip":"next.mov","previous_vote":null}"#
+        )))
+        try? await Task.sleep(for: .milliseconds(40))
+
+        XCTAssertEqual(store.poll, .open(code: "NEXT", clip: "next.mov"))
+        XCTAssertEqual(store.displayedPoll, .open(code: "NEXT", clip: "next.mov"))
+    }
+
+    func testSustainedWaitingStateIsPresentedAfterSuppressionWindow() async {
+        rebuildStore(briefWaitingSuppression: .milliseconds(20))
+        connectAndOpen()
+
+        transport.emit(.message(structuredMessage(
+            json: #"{"type":"poll","state":"waiting"}"#
+        )))
+        XCTAssertEqual(store.poll, .waiting)
+        XCTAssertEqual(store.displayedPoll, .open(code: "K7M4", clip: "clip.mov"))
+
+        try? await Task.sleep(for: .milliseconds(40))
+        XCTAssertEqual(store.displayedPoll, .waiting)
+    }
+
+    func testDelayedPollStateCannotRollBackNewerState() {
+        transport.emit(.peers([hostPeer()]))
+        store.selectAutomaticallyIfUnambiguous()
+        transport.emit(.message(structuredMessage(
+            json: #"{"type":"poll","state":"open","code":"NEW2","clip":"new.mov","previous_vote":null,"session":"HOST-A","version":2}"#
+        )))
+        store.castVote(4)
+        transport.emit(.message(structuredMessage(
+            json: #"{"type":"vote_ack","code":"NEW2","rating":4,"result":"recorded"}"#
+        )))
+        transport.emit(.message(structuredMessage(
+            json: #"{"type":"poll","state":"open","code":"NEW2","clip":"new.mov","previous_vote":null,"session":"HOST-A","version":2}"#
+        )))
+        XCTAssertEqual(store.selectedVote, 4)
+
+        transport.emit(.message(structuredMessage(
+            json: #"{"type":"poll","state":"waiting","session":"HOST-A","version":1}"#
+        )))
+        XCTAssertEqual(store.poll, .open(code: "NEW2", clip: "new.mov"))
+
+        // A new host process has a new session and may restart its counter.
+        transport.emit(.message(structuredMessage(
+            json: #"{"type":"poll","state":"waiting","session":"HOST-B","version":0}"#
+        )))
+        XCTAssertEqual(store.poll, .waiting)
+
+        // A delayed packet from the retired process must not become current.
+        transport.emit(.message(structuredMessage(
+            json: #"{"type":"poll","state":"open","code":"OLD2","clip":"old.mov","previous_vote":null,"session":"HOST-A","version":3}"#
+        )))
+        XCTAssertEqual(store.poll, .waiting)
+    }
+
     func testProtocolFixtures() {
         XCTAssertEqual(
             ResolveVoteProtocol.decodeHostEvent(
-                #"rv-event 1 {"clip":"photo.jpg","code":"AB23","previous_vote":4,"state":"open","type":"poll"}"#
+                #"rv-event 1 {"clip":"photo.jpg","code":"AB23","previous_vote":4,"session":"HOST-A","state":"open","type":"poll","version":7}"#
             ),
-            .pollOpen(code: "AB23", clip: "photo.jpg", previousVote: 4)
+            .pollOpen(
+                code: "AB23",
+                clip: "photo.jpg",
+                previousVote: 4,
+                revision: PollStateRevision(session: "HOST-A", version: 7)
+            )
         )
         XCTAssertEqual(
             ResolveVoteProtocol.decodeHostEvent(
                 #"rv-event 1 {"state":"waiting","type":"poll"}"#
             ),
-            .pollWaiting
+            .pollWaiting(revision: nil)
         )
+        XCTAssertNil(ResolveVoteProtocol.decodeHostEvent(
+            #"rv-event 1 {"state":"waiting","type":"poll","version":1}"#
+        ))
         XCTAssertNil(ResolveVoteProtocol.voteCommand(code: "BAD!", rating: 4))
+    }
+
+    private var helloCount: Int {
+        transport.sent.filter { $0.content == "rv-client 1" }.count
+    }
+
+    private func rebuildStore(
+        hostLossGrace: Duration = .seconds(60),
+        stateSyncRetryDelays: [Duration] = [.seconds(60)],
+        briefWaitingSuppression: Duration = .milliseconds(500)
+    ) {
+        store.stop()
+        transport = FakeTransport()
+        store = VoterSessionStore(
+            transport: transport,
+            defaults: defaults,
+            acknowledgementTimeout: .seconds(60),
+            hostLossGrace: hostLossGrace,
+            stateSyncRetryDelays: stateSyncRetryDelays,
+            briefWaitingSuppression: briefWaitingSuppression
+        )
+        store.start()
     }
 
     private func connectAndOpen(previousVote: Int? = nil) {

@@ -475,6 +475,7 @@ class VotingCoordinator:
         count_repeat_votes: bool = False,
         dry_run: bool = False,
         code_factory: Callable[[], str] | None = None,
+        state_session: str | None = None,
         conflict_classifier: Callable[[BaseException], bool] | None = None,
         transient_selection_classifier: Callable[[BaseException], bool] | None = None,
         delivery_failure_classifier: Callable[[BaseException], bool] | None = None,
@@ -507,6 +508,10 @@ class VotingCoordinator:
         self.count_repeat_votes = bool(count_repeat_votes)
         self.dry_run = dry_run
         self._code_factory = code_factory or self._random_code
+        self._state_session = state_session or secrets.token_hex(8).upper()
+        if not self._state_session:
+            raise ValueError("state_session must not be empty")
+        self._poll_state_version = 0
         self._is_conflict = conflict_classifier or self._default_conflict_classifier
         self._is_transient = (
             transient_selection_classifier or self._default_transient_classifier
@@ -759,6 +764,7 @@ class VotingCoordinator:
                 await self._open_round(candidate, now)
             else:
                 if self._emit_waiting_once(candidate, now):
+                    self._advance_poll_state()
                     await self._notify_structured_waiting()
             return
 
@@ -864,6 +870,7 @@ class VotingCoordinator:
         current.restored_vote_count = len(current.votes)
         self._active = current
         self._waiting_marker = None
+        self._advance_poll_state()
         self._emit(
             "round_opened",
             timestamp=now,
@@ -1125,7 +1132,7 @@ class VotingCoordinator:
             )
 
     async def _notify_structured_waiting(self) -> None:
-        content = self._structured_event({"type": "poll", "state": "waiting"})
+        content = self._structured_waiting_event()
         for peer_id, participant in tuple(self._known_participants.items()):
             if participant.client_protocol != 1:
                 continue
@@ -1203,7 +1210,7 @@ class VotingCoordinator:
         content = (
             self._structured_poll_event(current, participant)
             if current is not None
-            else self._structured_event({"type": "poll", "state": "waiting"})
+            else self._structured_waiting_event()
         )
         await self._send_participant_notice(
             peer_id,
@@ -1234,8 +1241,23 @@ class VotingCoordinator:
                 "code": current.code,
                 "clip": current.display_name,
                 "previous_vote": previous_vote,
+                "session": self._state_session,
+                "version": self._poll_state_version,
             }
         )
+
+    def _structured_waiting_event(self) -> str:
+        return self._structured_event(
+            {
+                "type": "poll",
+                "state": "waiting",
+                "session": self._state_session,
+                "version": self._poll_state_version,
+            }
+        )
+
+    def _advance_poll_state(self) -> None:
+        self._poll_state_version += 1
 
     @staticmethod
     def _vote_for_nickname(

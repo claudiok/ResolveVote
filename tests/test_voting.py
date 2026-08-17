@@ -17,6 +17,7 @@ from resolve_vote.voting import (
     parse_vote_history,
     render_vote_history,
     round_mean_half_up,
+    strip_vote_history,
     summarize_votes,
 )
 
@@ -259,6 +260,16 @@ class VoteHistoryTests(unittest.TestCase):
     def test_malformed_managed_history_is_rejected(self) -> None:
         with self.assertRaises(ValueError):
             parse_vote_history("---\nResolveVote votes\nAlice: six")
+
+    def test_strip_history_preserves_human_comments_and_accepts_malformed_rows(self) -> None:
+        self.assertEqual(
+            strip_vote_history(
+                "Director note\n---\nResolveVote votes\nAlice: malformed"
+            ),
+            "Director note\n",
+        )
+        self.assertEqual(strip_vote_history("Human comment only"), "Human comment only")
+        self.assertEqual(strip_vote_history("---\nResolveVote votes\nAlice: 4"), "")
 
 
 class VotingCoordinatorTests(unittest.IsolatedAsyncioTestCase):
@@ -638,6 +649,14 @@ class VotingCoordinatorTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(coordinator.active_round.vote_count, 2)  # type: ignore[union-attr]
         self.assertEqual(events.named("votes_restored")[-1].fields["vote_count"], 2)
+        restored = events.named("vote_restored")
+        self.assertEqual(
+            [
+                (event.fields["loaded_count"], event.fields["nickname"], event.fields["rating"])
+                for event in restored
+            ],
+            [(1, "Alice", 4), (2, "Bob", 2)],
+        )
 
         await coordinator.handle_message(
             message("5", peer="alice-peer", message_id="alice-update", nickname="Alice")
@@ -903,10 +922,16 @@ class VotingCoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(fields["rating_counts"], (1, 0, 0, 2, 1))
         self.assertEqual(fields["rating_sum"], 14)
         self.assertEqual(fields["mean"], 3.5)
+        self.assertAlmostEqual(fields["stddev"], 1.5)
         self.assertEqual(fields["median"], 4.0)
         self.assertEqual(fields["modes"], (4,))
         self.assertEqual(fields["rounded_mean"], 4)
         self.assertTrue(fields["outliers_evaluated"])
+
+        snapshots = events.named("round_snapshot")
+        self.assertEqual(snapshots[-1].fields["vote_count"], 4)
+        self.assertEqual(snapshots[-1].fields["rounded_mean"], 4)
+        self.assertAlmostEqual(snapshots[-1].fields["stddev"], 1.5)
 
     async def test_too_few_votes_leave_resolve_unchanged(self) -> None:
         coordinator, resolve, transport, clock, events = self.make_coordinator(

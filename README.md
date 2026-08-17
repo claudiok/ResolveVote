@@ -176,6 +176,11 @@ an empty string to the `Rating` metadata field; the connector never writes
 `"0"`. Every write requires `SetMetadata` to return exactly `True` and then
 verifies the value by reading it back.
 
+The `clear-rating` CLI command also removes the terminal `ResolveVote votes`
+section from the clip's Comments metadata while preserving any human comments
+above it. Rating and Comments are cleared through one conflict-checked,
+read-back-verified metadata operation.
+
 ResolveVote never saves the Resolve project. Resolve Live Save or the operator
 remains responsible for persistence.
 
@@ -189,6 +194,14 @@ warning because the retained Media Pool selection may be stale or not visible.
 The one-shot connector commands reject zero or multiple selections. The
 long-running voting host treats zero selections, multiple selections, and no
 open project as a waiting state instead of terminating.
+
+Resolve 21 can temporarily return no current project through its scripting
+bridge while the Media page's Cmd-F full-screen viewer is active. After the
+host has observed a normal Media-page selection, it retains that verified
+project and Media Pool proxy for this specific blackout. Voting remains open,
+and Up/Down selection changes in full-screen still close the previous round and
+open the next one. Target identity, original Rating, and Comments checks remain
+mandatory before a write; ordinary connector commands do not use this fallback.
 
 ## Running the Bitchat host
 
@@ -206,6 +219,7 @@ Useful variants are:
 resolve-vote host-bitchat --dry-run
 resolve-vote host-bitchat --count-repeat-votes
 resolve-vote host-bitchat --nickname 'ResolveVote-Screening'
+resolve-vote host-bitchat --overlay
 resolve-vote --json host-bitchat
 ```
 
@@ -228,6 +242,9 @@ The complete host options are:
 | `--nickname NAME` | `ResolveVote` | Public Bitchat nickname of the host |
 | `--log-directory PATH` | `~/Library/Logs/ResolveVote` | Private JSONL diagnostics directory |
 | `--dry-run` | off | Aggregate without writing Resolve metadata |
+| `--overlay` | off | Serve the live display and open its always-on-top macOS window |
+| `--overlay-no-window` | off | Serve the portable localhost display without opening a window |
+| `--overlay-port PORT` | `8765` | Loopback port used by the live display |
 | `--json` | off | Emit JSONL operational events on stdout |
 
 The 15-second performance target is a diagnostic metric, not an automatic
@@ -241,6 +258,36 @@ default remains one current vote per peer, with a later vote replacing that
 peer's earlier value. The terminal marks this mode as `repeat-vote test mode`;
 do not use it for a real audience poll. Combine it with `--dry-run` when you do
 not want the aggregate written to Resolve.
+
+### Live rating overlay
+
+Add `--overlay` to show a small floating panel in the upper-right corner of the
+Mac display:
+
+```sh
+resolve-vote host-bitchat --overlay
+```
+
+The panel shows the selected clip name, fractional five-star fill for the live
+arithmetic mean, the half-up rounded rating that would be submitted, population
+standard deviation (`σ`), vote count, and open/closing/finalized state. It uses
+the native macOS floating-window level, follows all Spaces, and remains above
+ordinary Resolve windows. You can drag it by its background and close it with
+the standard window close control.
+
+The canonical display is an HTTP page served only on the Mac's loopback
+interface at `http://127.0.0.1:8765/`; it is not reachable from participant
+phones or the room LAN. `--overlay-no-window` serves that page without opening
+the native panel, which is useful for a browser or OBS browser source. Change
+the port with `--overlay-port`. The JSON projection is available read-only at
+`/status.json`.
+
+The window is a very small AppKit/WebKit wrapper around the portable page, not
+Electron. It requires Apple's `swift` command (provided by Xcode Command Line
+Tools) and runs in a separate process so its UI loop cannot interfere with BLE
+or Resolve. The endpoint and HTML are platform-neutral; only the always-on-top
+launcher is macOS-specific for now. Closing the voting host also closes the
+panel.
 
 ### Participant flow
 
@@ -303,8 +350,9 @@ user2: 3
 When that clip is selected again, these ballots are restored into the new
 round. A returning voter with the same case-insensitive nickname updates the
 stored ballot; voters who do not respond keep their previous value. The CLI
-reports how many votes were restored. A manual Comments edit made while a poll
-is open causes a non-writing target conflict rather than being overwritten.
+reports the total restored count and one human-readable line naming each prior
+voter and rating. A manual Comments edit made while a poll is open causes a
+non-writing target conflict rather than being overwritten.
 Malformed managed sections are also left untouched.
 
 Nicknames are human-friendly but not strong identities: duplicate names can be

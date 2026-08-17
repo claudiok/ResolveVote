@@ -11,6 +11,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
+import math
 import re
 import secrets
 import time
@@ -358,6 +359,14 @@ def _median(values: tuple[int, ...]) -> float:
     return (values[midpoint - 1] + values[midpoint]) / 2
 
 
+def _population_standard_deviation(values: tuple[int, ...]) -> float | None:
+    if not values:
+        return None
+    mean = sum(values) / len(values)
+    variance = sum((value - mean) ** 2 for value in values) / len(values)
+    return math.sqrt(variance)
+
+
 def parse_vote_history(comments: str) -> VoteHistory:
     """Parse the terminal human-readable ResolveVote section, if present."""
 
@@ -367,7 +376,7 @@ def parse_vote_history(comments: str) -> VoteHistory:
         needle = "\n" + _VOTE_HISTORY_MARKER
         found = comments.rfind(needle)
         if found < 0:
-            return VoteHistory(comments, {})
+            return VoteHistory(comments, ())
         marker_index = found + 1
 
     base = comments[:marker_index]
@@ -388,6 +397,17 @@ def parse_vote_history(comments: str) -> VoteHistory:
             raise ValueError("Malformed ResolveVote vote history in Comments metadata")
         votes.append((normalized_name, int(raw_rating)))
     return VoteHistory(base, tuple(votes))
+
+
+def strip_vote_history(comments: str) -> str:
+    """Remove the terminal ResolveVote-managed section without parsing its rows."""
+
+    if comments.startswith(_VOTE_HISTORY_MARKER):
+        return ""
+    found = comments.rfind("\n" + _VOTE_HISTORY_MARKER)
+    if found < 0:
+        return comments
+    return comments[: found + 1]
 
 
 def render_vote_history(
@@ -741,6 +761,7 @@ class VotingCoordinator:
                 vote_count=len(current.votes),
                 deadline=current.closing_deadline,
             )
+            self._emit_round_snapshot(current)
             if self.closing_grace_seconds == 0:
                 await self._finalize(current, reason="selection_changed")
                 if candidate.is_selected and not self._shutdown_requested:
@@ -840,6 +861,21 @@ class VotingCoordinator:
                 clip_name=current.display_name,
                 vote_count=len(current.votes),
             )
+            for loaded_count, (vote_key, rating) in enumerate(
+                current.votes.items(),
+                start=1,
+            ):
+                self._emit(
+                    "vote_restored",
+                    timestamp=now,
+                    code=code,
+                    clip_name=current.display_name,
+                    nickname=current.voter_names[vote_key],
+                    rating=rating,
+                    loaded_count=loaded_count,
+                    vote_count=len(current.votes),
+                )
+        self._emit_round_snapshot(current)
         await self._notify_known_participants_of_round(self._active)
 
     async def _handle_message_locked(
@@ -989,6 +1025,7 @@ class VotingCoordinator:
             counted_as_distinct=self.count_repeat_votes,
             vote_count=len(current.votes),
         )
+        self._emit_round_snapshot(current)
         await self._acknowledge(
             message,
             acknowledgement,
@@ -1280,6 +1317,7 @@ class VotingCoordinator:
             aggregate=rating,
             rating_counts=statistics.rating_counts,
             mean=statistics.mean,
+            stddev=_population_standard_deviation(tuple(current.votes.values())),
             median=statistics.median,
             modes=statistics.modes,
             rounded_mean=statistics.rounded_mean,
@@ -1304,6 +1342,21 @@ class VotingCoordinator:
 
         if fatal is not None:
             raise fatal
+
+    def _emit_round_snapshot(self, current: _Round) -> None:
+        values = tuple(current.votes.values())
+        statistics = summarize_votes(values)
+        self._emit(
+            "round_snapshot",
+            code=current.code,
+            clip_name=current.display_name,
+            phase=current.phase.value,
+            vote_count=len(values),
+            mean=statistics.mean,
+            stddev=_population_standard_deviation(values),
+            rounded_mean=statistics.rounded_mean,
+            rating_counts=statistics.rating_counts,
+        )
 
     def _vote_history_for_round(self, current: _Round) -> list[tuple[str, int]]:
         history: list[tuple[str, int]] = []
@@ -1523,4 +1576,5 @@ __all__ = [
     "VotingEvent",
     "VotingTransport",
     "round_mean_half_up",
+    "strip_vote_history",
 ]

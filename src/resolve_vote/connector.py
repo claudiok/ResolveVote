@@ -35,6 +35,10 @@ from .models import RatingChange, RatingTarget, ResolveInfo, ResolveStatus, Sele
 RATING_METADATA_KEY = "Rating"
 COMMENTS_METADATA_KEY = "Comments"
 MINIMUM_RESOLVE_MAJOR = 21
+MEDIA_FULLSCREEN_FALLBACK_WARNING = (
+    "Resolve temporarily hid the current project in Media full-screen; "
+    "selection is being read from the retained Media Pool."
+)
 
 
 class ResolveConnector:
@@ -45,6 +49,8 @@ class ResolveConnector:
             raise ResolveUnavailableError()
         self._resolve = resolve
         self._target_owner = object()
+        self._host_project: Any | None = None
+        self._host_project_fallback_active = False
         self._validate_host()
 
     @classmethod
@@ -73,6 +79,40 @@ class ResolveConnector:
 
     def get_rating(self) -> int | None:
         return self.get_selected_clip().rating
+
+    def get_host_selection(self) -> tuple[ResolveStatus, RatingTarget]:
+        """Capture one host-poll snapshot, tolerating Media full-screen blackout.
+
+        Resolve 21 may temporarily return no current project while its Media
+        Cinema Viewer is active. The previously verified project proxy remains
+        usable there and continues to expose arrow-key selection changes.
+        """
+
+        info = self._resolve_info()
+        fallback = False
+        try:
+            project = self._get_current_project()
+        except NoProjectError:
+            if info.page != "media" or self._host_project is None:
+                self._host_project_fallback_active = False
+                raise
+            project = self._host_project
+            fallback = True
+        else:
+            self._host_project = project
+            self._host_project_fallback_active = False
+
+        item = self._get_single_selected_item(project)
+        clip = self._clip_from_item(item)
+        target = self._target_from_item(project, item, clip)
+        self._host_project_fallback_active = fallback
+        warnings = list(self._page_warnings(info.page))
+        if fallback:
+            warnings.append(MEDIA_FULLSCREEN_FALLBACK_WARNING)
+        return (
+            ResolveStatus(resolve=info, clip=clip, warnings=tuple(warnings)),
+            target,
+        )
 
     def set_rating(
         self,
@@ -117,11 +157,20 @@ class ResolveConnector:
 
         self._issue_page_warning(self._resolve_info().page)
         project = self._get_current_project()
+        self._host_project = project
         item = self._get_single_selected_item(project)
         clip = self._clip_from_item(item)
         if expected_media_id is not None and clip.media_id != expected_media_id:
             raise SelectionChangedError(expected_media_id, clip.media_id)
 
+        return self._target_from_item(project, item, clip)
+
+    def _target_from_item(
+        self,
+        project: Any,
+        item: Any,
+        clip: SelectedClip,
+    ) -> RatingTarget:
         try:
             project_id = str(project.GetUniqueId() or "")
             item_id = str(item.GetUniqueId() or "")
@@ -159,10 +208,7 @@ class ResolveConnector:
             raise ForeignTargetError()
 
         info = self._resolve_info()
-        try:
-            project = self._get_current_project()
-        except NoProjectError as exc:
-            raise TargetProjectChangedError(target.project_id, "") from exc
+        project, fallback = self._project_for_target_write(target, info.page)
         try:
             current_project_id = str(project.GetUniqueId() or "")
         except Exception as exc:
@@ -206,7 +252,7 @@ class ResolveConnector:
             clip=after,
             previous_rating=target.original_rating,
             rating=actual,
-            warnings=self._page_warnings(info.page),
+            warnings=self._target_write_warnings(info.page, fallback),
         )
 
     def set_target_rating_and_comments(
@@ -224,10 +270,7 @@ class ResolveConnector:
             raise ForeignTargetError()
 
         info = self._resolve_info()
-        try:
-            project = self._get_current_project()
-        except NoProjectError as exc:
-            raise TargetProjectChangedError(target.project_id, "") from exc
+        project, fallback = self._project_for_target_write(target, info.page)
         try:
             current_project_id = str(project.GetUniqueId() or "")
         except Exception as exc:
@@ -280,7 +323,7 @@ class ResolveConnector:
                     clip=SelectedClip(target.media_id, target.clip.name, actual_rating),
                     previous_rating=target.original_rating,
                     rating=actual_rating,
-                    warnings=self._page_warnings(info.page),
+                    warnings=self._target_write_warnings(info.page, fallback),
                 )
 
         try:
@@ -300,8 +343,31 @@ class ResolveConnector:
             clip=SelectedClip(target.media_id, target.clip.name, actual_rating),
             previous_rating=target.original_rating,
             rating=actual_rating,
-            warnings=self._page_warnings(info.page),
+            warnings=self._target_write_warnings(info.page, fallback),
         )
+
+    def _project_for_target_write(
+        self,
+        target: RatingTarget,
+        page: str | None,
+    ) -> tuple[Any, bool]:
+        try:
+            return self._get_current_project(), False
+        except NoProjectError as exc:
+            if (
+                page == "media"
+                and self._host_project_fallback_active
+                and self._host_project is not None
+            ):
+                return self._host_project, True
+            raise TargetProjectChangedError(target.project_id, "") from exc
+
+    @staticmethod
+    def _target_write_warnings(page: str | None, fallback: bool) -> tuple[str, ...]:
+        warnings = list(ResolveConnector._page_warnings(page))
+        if fallback:
+            warnings.append(MEDIA_FULLSCREEN_FALLBACK_WARNING)
+        return tuple(warnings)
 
     def _validate_host(self) -> None:
         try:

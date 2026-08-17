@@ -45,6 +45,10 @@ class ResolveWorker:
         connector = self._require_connector()
         return await self._submit(connector.get_status)
 
+    async def get_host_selection(self) -> Any:
+        connector = self._require_connector()
+        return await self._submit(connector.get_host_selection)
+
     async def capture_selected_target(
         self,
         expected_media_id: str | None = None,

@@ -92,7 +92,11 @@ class CliTests(unittest.TestCase):
         self.assertEqual(stderr, "")
 
     def test_clear_rating_human(self) -> None:
-        clip = FakeClip(name="Photo.jpg", rating="3")
+        clip = FakeClip(
+            name="Photo.jpg",
+            rating="3",
+            comments="Director note\n---\nResolveVote votes\ngh: 4",
+        )
         resolve, _, _ = graph(clips=[clip])
 
         code, stdout, stderr = self.invoke(
@@ -102,6 +106,27 @@ class CliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("Cleared rating", stdout)
         self.assertIn("3 -> unrated", stdout)
+        self.assertIn("Stored ResolveVote votes: cleared", stdout)
+        self.assertEqual(
+            clip.batch_set_calls,
+            [{"Rating": "", "Comments": "Director note\n"}],
+        )
+        self.assertEqual(clip.metadata["Comments"], "Director note\n")
+        self.assertEqual(stderr, "")
+
+    def test_clear_rating_json_reports_when_no_vote_history_exists(self) -> None:
+        clip = FakeClip(name="Photo.jpg", rating="2", comments="Director note")
+        resolve, _, _ = graph(clips=[clip])
+
+        code, stdout, stderr = self.invoke(
+            ["clear-rating", "--json"], ResolveConnector(resolve)
+        )
+        payload = json.loads(stdout)
+
+        self.assertEqual(code, 0)
+        self.assertFalse(payload["vote_history_cleared"])
+        self.assertEqual(clip.metadata["Comments"], "Director note")
+        self.assertEqual(clip.batch_set_calls, [])
         self.assertEqual(clip.set_calls, [("Rating", "")])
         self.assertEqual(stderr, "")
 
@@ -210,6 +235,9 @@ class CliTests(unittest.TestCase):
         self.assertEqual(args.minimum_votes, 1)
         self.assertEqual(args.discovery_announcements, 1)
         self.assertFalse(args.count_repeat_votes)
+        self.assertFalse(args.overlay)
+        self.assertFalse(args.overlay_no_window)
+        self.assertEqual(args.overlay_port, 8765)
         self.assertTrue(args.dry_run)
         self.assertTrue(args.json_output)
         self.assertIs(received[1], connector_factory)
@@ -229,6 +257,23 @@ class CliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertTrue(received[0].count_repeat_votes)
 
+    def test_host_bitchat_accepts_overlay_options(self) -> None:
+        received: list[object] = []
+
+        def host_runner(args, *_rest):  # type: ignore[no-untyped-def]
+            received.append(args)
+            return 0
+
+        code = main(
+            ["host-bitchat", "--overlay", "--overlay-port", "9876"],
+            host_runner=host_runner,
+        )
+
+        self.assertEqual(code, 0)
+        self.assertTrue(received[0].overlay)
+        self.assertFalse(received[0].overlay_no_window)
+        self.assertEqual(received[0].overlay_port, 9876)
+
     def test_host_bitchat_validates_timing_and_minimum(self) -> None:
         resolve, _, _ = graph()
         for arguments in (
@@ -242,6 +287,8 @@ class CliTests(unittest.TestCase):
             ["host-bitchat", "--discovery-announcements", "nope"],
             ["host-bitchat", "--nickname", "   "],
             ["host-bitchat", "--nickname", "x" * 256],
+            ["host-bitchat", "--overlay-port", "0"],
+            ["host-bitchat", "--overlay-port", "65536"],
         ):
             with self.subTest(arguments=arguments):
                 code, stdout, stderr = self.invoke(arguments, ResolveConnector(resolve))

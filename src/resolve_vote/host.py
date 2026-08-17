@@ -29,6 +29,7 @@ from .errors import (
 )
 from .resolve_worker import ResolveWorker
 from .voting import SelectionObservation, VotingCoordinator, VotingEvent
+from .overlay import OverlayError, OverlayServer
 
 
 DEFAULT_IDENTITY_DIRECTORY = (
@@ -65,6 +66,9 @@ class BitchatHostConfig:
     log_directory: str | None = None
     dry_run: bool = False
     json_output: bool = False
+    overlay: bool = False
+    overlay_open_window: bool = True
+    overlay_port: int = 8765
 
 
 class _HostResolveFacade:
@@ -76,8 +80,7 @@ class _HostResolveFacade:
 
     async def get_selection(self) -> SelectionObservation:
         try:
-            status = await self._worker.get_status()
-            target = await self._worker.capture_selected_target(status.clip.media_id)
+            status, target = await self._worker.get_host_selection()
         except _WAITING_ERRORS as exc:
             self._observed_target = None
             return SelectionObservation.waiting(exc.code)
@@ -180,6 +183,9 @@ class _HostReporter:
                 f"{fields.get('sequence', '?')}/{fields.get('total', '?')} "
                 "queued on an active BLE link."
             )
+        if name == "overlay_ready":
+            window = "always-on-top window" if fields.get("window_opened") else "page"
+            return f"Live overlay {window}: {fields['url']}"
         if name == "public_message_observed":
             voter = _HostReporter._voter_label(fields)
             content = _HostReporter._safe_terminal_text(
@@ -200,6 +206,18 @@ class _HostReporter:
             # The count is already present on round_opened. Keep this event in
             # JSONL diagnostics without printing a duplicate human message.
             return None
+        if name == "vote_restored":
+            loaded_count = int(fields.get("loaded_count") or 0)
+            noun = "vote" if loaded_count == 1 else "votes"
+            voter = _HostReporter._safe_terminal_text(
+                fields.get("nickname") or "anonymous",
+                max_length=48,
+            ) or "anonymous"
+            return (
+                f"Poll {fields['code']}{_HostReporter._clip_suffix(fields)}: "
+                f"{loaded_count} {noun} loaded — {voter} previously cast a "
+                f"{fields['rating']}★ vote."
+            )
         if name == "round_closing":
             return (
                 f"Poll {fields['code']}{_HostReporter._clip_suffix(fields)} "
@@ -346,9 +364,15 @@ class _HostReporter:
 
 
 class _HostEventSink:
-    def __init__(self, logger: JsonlEventLogger, reporter: _HostReporter) -> None:
+    def __init__(
+        self,
+        logger: JsonlEventLogger,
+        reporter: _HostReporter,
+        overlay: OverlayServer | None = None,
+    ) -> None:
         self._logger = logger
         self._reporter = reporter
+        self._overlay = overlay
 
     def emit(self, event: VotingEvent) -> None:
         self._logger.emit(
@@ -357,6 +381,8 @@ class _HostEventSink:
             **dict(event.fields),
         )
         self._reporter.emit(event)
+        if self._overlay is not None:
+            self._overlay.emit(event)
 
 
 async def _finish_interrupted_session(
@@ -565,6 +591,12 @@ def run_bitchat_host_command(
         log_directory=args.log_directory,
         dry_run=args.dry_run,
         json_output=args.json_output,
+        overlay=bool(
+            getattr(args, "overlay", False)
+            or getattr(args, "overlay_no_window", False)
+        ),
+        overlay_open_window=not bool(getattr(args, "overlay_no_window", False)),
+        overlay_port=int(getattr(args, "overlay_port", 8765)),
     )
     reporter = _HostReporter(stdout, stderr, json_output=config.json_output)
     try:
@@ -574,8 +606,31 @@ def run_bitchat_host_command(
             RuntimeError(f"Could not create the private host log: {exc}")
         ) from exc
 
-    sink = _HostEventSink(logger, reporter)
+    overlay: OverlayServer | None = None
+    if config.overlay:
+        overlay = OverlayServer(
+            config.overlay_port,
+            open_window=config.overlay_open_window,
+        )
+        try:
+            overlay.start()
+        except OverlayError as exc:
+            logger.close()
+            raise BitchatHostConnectionError(exc) from exc
+
+    sink = _HostEventSink(logger, reporter, overlay)
     sink.emit(VotingEvent("log_opened", time.monotonic(), {"path": str(logger.path)}))
+    if overlay is not None:
+        sink.emit(
+            VotingEvent(
+                "overlay_ready",
+                time.monotonic(),
+                {
+                    "url": overlay.url,
+                    "window_opened": config.overlay_open_window,
+                },
+            )
+        )
     try:
         asyncio.run(_run_host_session(config, connector_factory, sink))
     except BitchatTransportError as exc:
@@ -597,7 +652,11 @@ def run_bitchat_host_command(
         )
         raise
     finally:
-        logger.close()
+        try:
+            if overlay is not None:
+                overlay.close()
+        finally:
+            logger.close()
     return 0
 
 

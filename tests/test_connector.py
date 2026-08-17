@@ -133,6 +133,83 @@ class SelectionAndRatingTests(unittest.TestCase):
         self.assertEqual(len(caught), 1)
         self.assertTrue(issubclass(caught[0].category, StaleSelectionWarning))
 
+    def test_host_selection_tracks_media_pool_during_fullscreen_project_blackout(self) -> None:
+        first = FakeClip(name="First.jpg", media_id="media-1", unique_id="item-1")
+        second = FakeClip(name="Second.jpg", media_id="media-2", unique_id="item-2")
+        resolve, manager, pool = graph(clips=[first], page="media")
+        connector = ResolveConnector(resolve)
+
+        initial_status, initial_target = connector.get_host_selection()
+        manager.project = None
+        pool.selected = [second]
+        fullscreen_status, fullscreen_target = connector.get_host_selection()
+
+        self.assertEqual(initial_status.clip.media_id, "media-1")
+        self.assertEqual(initial_target.item_id, "item-1")
+        self.assertEqual(fullscreen_status.clip.media_id, "media-2")
+        self.assertEqual(fullscreen_target.item_id, "item-2")
+        self.assertIn("Media full-screen", fullscreen_status.warnings[0])
+
+    def test_host_selection_does_not_reuse_project_outside_media_page(self) -> None:
+        resolve, manager, _ = graph(page="media")
+        connector = ResolveConnector(resolve)
+        connector.get_host_selection()
+        manager.project = None
+        resolve.page = "edit"
+
+        with self.assertRaises(NoProjectError):
+            connector.get_host_selection()
+
+    def test_host_target_write_uses_active_media_fullscreen_fallback(self) -> None:
+        first = FakeClip(
+            name="First.jpg",
+            media_id="media-1",
+            unique_id="item-1",
+            rating="2",
+        )
+        second = FakeClip(name="Second.jpg", media_id="media-2", unique_id="item-2")
+        resolve, manager, pool = graph(clips=[first], page="media")
+        connector = ResolveConnector(resolve)
+        _, first_target = connector.get_host_selection()
+        manager.project = None
+        pool.selected = [second]
+        connector.get_host_selection()
+
+        change = connector.set_target_rating(first_target, 4)
+
+        self.assertEqual(first.GetMetadata("Rating"), "4")
+        self.assertEqual(change.rating, 4)
+        self.assertIn("Media full-screen", change.warnings[0])
+
+    def test_host_combined_write_uses_active_media_fullscreen_fallback(self) -> None:
+        first = FakeClip(
+            name="First.jpg",
+            media_id="media-1",
+            unique_id="item-1",
+            rating="2",
+            comments="",
+        )
+        second = FakeClip(name="Second.jpg", media_id="media-2", unique_id="item-2")
+        resolve, manager, pool = graph(clips=[first], page="media")
+        connector = ResolveConnector(resolve)
+        _, first_target = connector.get_host_selection()
+        manager.project = None
+        pool.selected = [second]
+        connector.get_host_selection()
+
+        change = connector.set_target_rating_and_comments(
+            first_target,
+            5,
+            "---\nResolveVote votes\ngh: 5",
+        )
+
+        self.assertEqual(first.GetMetadata("Rating"), "5")
+        self.assertEqual(
+            first.GetMetadata("Comments"),
+            "---\nResolveVote votes\ngh: 5",
+        )
+        self.assertIn("Media full-screen", change.warnings[0])
+
 
 class WriteTests(unittest.TestCase):
     def test_sets_every_supported_rating_and_reads_it_back(self) -> None:

@@ -15,6 +15,10 @@ class RecordingConnector:
         self.calls.append(("status", threading.get_ident()))
         return "status"
 
+    def get_host_selection(self) -> str:
+        self.calls.append(("host-selection", threading.get_ident()))
+        return "host-selection"
+
     def capture_selected_target(self, expected_media_id: str | None = None) -> str:
         self.calls.append((f"capture:{expected_media_id}", threading.get_ident()))
         return "target"
@@ -43,6 +47,7 @@ class ResolveWorkerTests(unittest.IsolatedAsyncioTestCase):
         worker = ResolveWorker(factory)  # type: ignore[arg-type]
         await worker.start()
         self.assertEqual(await worker.get_status(), "status")
+        self.assertEqual(await worker.get_host_selection(), "host-selection")
         self.assertEqual(await worker.capture_selected_target("media-1"), "target")
         self.assertEqual(await worker.set_target_rating("target", 4), "change")
         self.assertEqual(
@@ -59,6 +64,7 @@ class ResolveWorkerTests(unittest.IsolatedAsyncioTestCase):
             [
                 "connect",
                 "status",
+                "host-selection",
                 "capture:media-1",
                 "write:target:4",
                 "metadata:target:4:comments",

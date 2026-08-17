@@ -43,11 +43,18 @@ class FakeWorker:
         self.error: BaseException | None = None
         self.capture_calls: list[str | None] = []
         self.write_calls: list[tuple[object, int]] = []
+        self.host_selection_calls = 0
 
     async def get_status(self) -> ResolveStatus:
         if self.error is not None:
             raise self.error
         return self.status
+
+    async def get_host_selection(self):  # type: ignore[no-untyped-def]
+        if self.error is not None:
+            raise self.error
+        self.host_selection_calls += 1
+        return self.status, self.target
 
     async def capture_selected_target(self, expected_media_id=None):  # type: ignore[no-untyped-def]
         self.capture_calls.append(expected_media_id)
@@ -78,7 +85,8 @@ class HostResolveFacadeTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(observation.warnings, ("selection might be stale",))
         self.assertIs(captured, worker.target)
-        self.assertEqual(worker.capture_calls, ["media-1"])
+        self.assertEqual(worker.host_selection_calls, 1)
+        self.assertEqual(worker.capture_calls, [])
 
     async def test_empty_selection_is_a_waiting_observation(self) -> None:
         worker = FakeWorker()
@@ -350,6 +358,41 @@ class ReporterTests(unittest.TestCase):
             message,
             "Poll K7M4 opened (“IMG_2042.jpg”). "
             "Previous votes restored from Resolve metadata: 3.",
+        )
+
+    def test_each_restored_vote_identifies_the_previous_voter(self) -> None:
+        first = _HostReporter._human_message(
+            "vote_restored",
+            {
+                "code": "K7M4",
+                "clip_name": "IMG_2042.jpg",
+                "loaded_count": 1,
+                "vote_count": 2,
+                "nickname": "gh",
+                "rating": 4,
+            },
+        )
+        second = _HostReporter._human_message(
+            "vote_restored",
+            {
+                "code": "K7M4",
+                "clip_name": "IMG_2042.jpg",
+                "loaded_count": 2,
+                "vote_count": 2,
+                "nickname": "ck",
+                "rating": 3,
+            },
+        )
+
+        self.assertEqual(
+            first,
+            "Poll K7M4 (“IMG_2042.jpg”): 1 vote loaded — "
+            "gh previously cast a 4★ vote.",
+        )
+        self.assertEqual(
+            second,
+            "Poll K7M4 (“IMG_2042.jpg”): 2 votes loaded — "
+            "ck previously cast a 3★ vote.",
         )
 
     def test_repeat_vote_mode_reports_repeated_metadata_entries(self) -> None:

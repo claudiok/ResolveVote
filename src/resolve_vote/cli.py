@@ -12,6 +12,7 @@ from typing import Any, Callable, Protocol, Sequence, TextIO
 from .connector import ResolveConnector
 from .errors import ConnectorError
 from .models import RatingChange, ResolveStatus
+from .voting import strip_vote_history
 
 
 EXIT_USAGE = 2
@@ -141,6 +142,23 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="count and aggregate votes without changing Resolve metadata",
     )
+    host_command.add_argument(
+        "--overlay",
+        action="store_true",
+        help="open the live voting overlay in an always-on-top macOS window",
+    )
+    host_command.add_argument(
+        "--overlay-no-window",
+        action="store_true",
+        help="serve the live overlay locally without opening its window",
+    )
+    host_command.add_argument(
+        "--overlay-port",
+        type=_port_number,
+        default=8765,
+        metavar="PORT",
+        help="localhost port for the live overlay (default: 8765)",
+    )
     _add_json_option(host_command)
     return parser
 
@@ -192,6 +210,16 @@ def _nonnegative_int(value: str) -> int:
         raise argparse.ArgumentTypeError("must be an integer") from exc
     if parsed < 0:
         raise argparse.ArgumentTypeError("must be zero or greater")
+    return parsed
+
+
+def _port_number(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be an integer") from exc
+    if not 1 <= parsed <= 65535:
+        raise argparse.ArgumentTypeError("must be from 1 through 65535")
     return parsed
 
 
@@ -248,8 +276,21 @@ def main(
             change = connector.set_rating(args.rating, args.expect_id)
             _emit_change(change, args.json_output, out, err, cleared=False)
         elif args.command == "clear-rating":
-            change = connector.set_rating(None, args.expect_id)
-            _emit_change(change, args.json_output, out, err, cleared=True)
+            target = connector.capture_selected_target(args.expect_id)
+            comments = strip_vote_history(target.original_comments)
+            history_cleared = comments != target.original_comments
+            if history_cleared:
+                change = connector.set_target_rating_and_comments(target, None, comments)
+            else:
+                change = connector.set_target_rating(target, None)
+            _emit_change(
+                change,
+                args.json_output,
+                out,
+                err,
+                cleared=True,
+                vote_history_cleared=history_cleared,
+            )
         else:  # pragma: no cover - argparse guarantees a known command.
             raise CliUsageError(f"unknown command: {args.command}")
     except ConnectorError as exc:
@@ -328,6 +369,7 @@ def _emit_change(
     stderr: TextIO,
     *,
     cleared: bool,
+    vote_history_cleared: bool = False,
 ) -> None:
     if json_output:
         _write_json(
@@ -336,6 +378,7 @@ def _emit_change(
                 "clip": asdict(change.clip),
                 "previous_rating": change.previous_rating,
                 "rating": change.rating,
+                "vote_history_cleared": vote_history_cleared,
                 "warnings": list(change.warnings),
             },
             stdout,
@@ -349,6 +392,9 @@ def _emit_change(
         f"{_rating_label(change.previous_rating)} -> {_rating_label(change.rating)}",
         file=stdout,
     )
+    if cleared:
+        status = "cleared" if vote_history_cleared else "none found"
+        print(f"Stored ResolveVote votes: {status}", file=stdout)
     _emit_human_warnings(change.warnings, stderr)
 
 
